@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useRef, useState } from "react";
 import type { AppSettings, CatalogItem } from "../core/catalog";
 import type { ReceiptRecord } from "../core/model";
 import type { ReceivedInvoice } from "../core/portal";
@@ -31,6 +31,8 @@ export function DesktopImport({ onDone }: { onDone: () => void }) {
   const [result, setResult] = useState<string[]>([]);
   const [err, setErr] = useState("");
   const [busy, setBusy] = useState(false);
+  // بيتقفل فوراً مع أول دوسة (الـstate بياخد وقت)، عشان دوستين ورا بعض ما يشغلوش الاستيراد مرتين
+  const running = useRef(false);
 
   const pick = async (files: FileList | null) => {
     setErr(""); setResult([]); setProgress("");
@@ -52,7 +54,8 @@ export function DesktopImport({ onDone }: { onDone: () => void }) {
   };
 
   const run = async () => {
-    if (!data) return;
+    if (!data || running.current) return;
+    running.current = true;
     setBusy(true); setErr(""); setResult([]);
     const done: string[] = [];
     try {
@@ -102,7 +105,7 @@ export function DesktopImport({ onDone }: { onDone: () => void }) {
       setProgress("");
       setResult(done);
       setErr((e as Error).message);
-    } finally { setBusy(false); }
+    } finally { setBusy(false); running.current = false; }
   };
 
   const lastDesk = data?.receipts?.at(-1);

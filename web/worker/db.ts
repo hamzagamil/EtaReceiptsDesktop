@@ -3,7 +3,7 @@ import { defaultSettings, type AppSettings, type CatalogItem } from "../src/core
 import type { ReceiptRecord } from "../src/core/model";
 import type { ReceivedInvoice } from "../src/core/portal";
 
-const SCHEMA_VERSION = 2;
+const SCHEMA_VERSION = 3;
 
 const SCHEMA: string[] = [
   `CREATE TABLE IF NOT EXISTS meta (key TEXT PRIMARY KEY, value TEXT NOT NULL)`,
@@ -50,10 +50,11 @@ export function ensureSchema(db: D1Database): Promise<void> {
   ready ??= (async () => {
     const row = await db.prepare(`SELECT value FROM meta WHERE key = 'schema'`).first<{ value: string }>().catch(() => null);
     if (row && Number(row.value) >= SCHEMA_VERSION) return;
-    await db.batch([
-      ...SCHEMA.map(s => db.prepare(s)),
-      db.prepare(`INSERT INTO meta (key, value) VALUES ('schema', ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value`).bind(String(SCHEMA_VERSION)),
-    ]);
+    await db.batch(SCHEMA.map(s => db.prepare(s)));
+    // v3: كود الصنف ما يتكررش (نفس النوع والكود). لو فيه تكرار قديم بيفشل، والتطبيق بيكمّل من غير القيد لحد ما يتنضف.
+    try { await db.prepare(`CREATE UNIQUE INDEX IF NOT EXISTS items_code_unique ON items (item_type, item_code) WHERE item_code <> ''`).run(); }
+    catch (e) { console.error("items_code_unique not created (duplicate item codes exist):", e); }
+    await db.prepare(`INSERT INTO meta (key, value) VALUES ('schema', ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value`).bind(String(SCHEMA_VERSION)).run();
   })().catch(e => { ready = null; throw e; });
   return ready;
 }
@@ -86,6 +87,12 @@ export function saveItemStmt(db: D1Database, i: CatalogItem): D1PreparedStatemen
     ON CONFLICT(id) DO UPDATE SET name = excluded.name, item_type = excluded.item_type, item_code = excluded.item_code,
       json = excluded.json, updated_at = excluded.updated_at`)
     .bind(i.id, i.name, i.itemType, i.itemCode.trim(), JSON.stringify(i), new Date().toISOString());
+}
+
+/** صنف جديد: لو الكود (أو الـid) موجود بالفعل، ما بيتعملش حاجة، فما يتكررش حتى لو عمليتين حصلوا في نفس اللحظة. */
+export function insertNewItemStmt(db: D1Database, i: CatalogItem): D1PreparedStatement {
+  return db.prepare(`INSERT INTO items (id, name, item_type, item_code, json, updated_at) VALUES (?, ?, ?, ?, ?, ?) ON CONFLICT DO NOTHING`)
+    .bind(i.id, i.name, i.itemType, i.itemCode.trim(), JSON.stringify({ ...i, itemCode: i.itemCode.trim() }), new Date().toISOString());
 }
 
 /** D1 بيقبل لحد 100 statement في الـbatch تقريباً براحته؛ بنقسم الكبير. */

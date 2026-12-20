@@ -6,7 +6,7 @@ import { computeUuid, isUuid } from "../src/core/eta";
 import { newItem, type CatalogItem } from "../src/core/catalog";
 import type { ReceiptRecord } from "../src/core/model";
 import type { ReceivedInvoice } from "../src/core/portal";
-import { batchAll, getReceivedByIds, insertReceiptStmt, lastReceiptUuid, listItems, saveItemStmt, saveReceivedStmt } from "./db";
+import { batchAll, getReceivedByIds, insertNewItemStmt, insertReceiptStmt, lastReceiptUuid, listItems, saveItemStmt, saveReceivedStmt } from "./db";
 
 export class ImportRefused extends Error {}
 
@@ -49,7 +49,7 @@ export async function importItems(db: D1Database, incoming: CatalogItem[], overw
     if (byId.has(it.id)) it.id = newItem().id; // id متاخد بصنف تاني
     byId.add(it.id);
     if (it.itemCode) byCode.set(key, it);
-    stmts.push(saveItemStmt(db, it));
+    stmts.push(insertNewItemStmt(db, it));
     added++;
   }
   await batchAll(db, stmts);

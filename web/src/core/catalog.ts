@@ -144,3 +144,57 @@ export function settingsProblems(s: AppSettings): string[] {
     if (!hasOnlyLatinDigits(v)) p.push(`${name} فيه أرقام عربي، اكتبه بأرقام إنجليزي`);
   return p;
 }
+
+// ---------- دمج الأصناف المتكررة ----------
+
+export interface DedupeResult {
+  /** الصنف اللي هيفضل لكل كود، بعد ما اتجمع فيه أحسن بيانات من نسخه. */
+  keep: CatalogItem[];
+  /** الأصناف الزيادة اللي هتتمسح. */
+  remove: string[];
+  /** أكواد نسخها كان ليها أسعار بيع مختلفة (اتاخد سعر الصنف اللي فضل). */
+  priceConflicts: { code: string; prices: string[]; kept: string }[];
+}
+
+const listOf = (s: string) => s.split(",").map(x => x.trim()).filter(Boolean);
+
+/**
+ * بيجمّع الأصناف اللي ليها نفس نوع الكود والكود. اللي بيفضل: اللي ليه سعر بيع، وبعدين اللي عليه ضرايب، وبعدين الأقدم.
+ * الاسم والكود الداخلي والسعر والضرايب لو ناقصين بيتاخدوا من النسخ التانية؛ الأسماء الصوتية وأكواد الموردين بتتجمع؛
+ * وآخر سعر شراء بياخد الأحدث. الأصناف من غير كود ما بتتلمسش.
+ */
+export function dedupeItems(items: readonly CatalogItem[]): DedupeResult {
+  const groups = new Map<string, CatalogItem[]>();
+  for (const it of items) {
+    if (!it.itemCode.trim()) continue;
+    const k = `${it.itemType.trim().toUpperCase()}:${it.itemCode.trim()}`;
+    groups.set(k, [...(groups.get(k) ?? []), it]);
+  }
+  const keep: CatalogItem[] = [], remove: string[] = [], priceConflicts: DedupeResult["priceConflicts"] = [];
+  const priced = (i: CatalogItem) => D(i.unitPrice || "0").gt(0);
+  for (const [code, group] of groups) {
+    if (group.length < 2) continue;
+    // ترتيب ثابت: اللي ليه سعر، اللي عليه ضرايب، وبعدين ترتيبه الأصلي (الأقدم)
+    const order = group.map((it, n) => ({ it, n })).sort((a, b) =>
+      Number(priced(b.it)) - Number(priced(a.it)) || Number(b.it.taxes.length > 0) - Number(a.it.taxes.length > 0) || a.n - b.n);
+    const base = order[0].it;
+    const others = order.slice(1).map(x => x.it);
+    const merged: CatalogItem = { ...base, taxes: [...base.taxes] };
+    if (!merged.name.trim()) merged.name = others.find(o => o.name.trim())?.name ?? merged.name;
+    if (!merged.internalCode.trim()) merged.internalCode = others.find(o => o.internalCode.trim())?.internalCode ?? merged.internalCode;
+    if (!priced(merged)) {
+      const p = others.find(priced);
+      if (p) { merged.unitPrice = p.unitPrice; if (merged.taxes.length === 0) merged.taxes = [...p.taxes]; }
+    }
+    if (merged.taxes.length === 0) merged.taxes = [...(others.find(o => o.taxes.length > 0)?.taxes ?? [])];
+    merged.voiceAliases = [...new Set(group.flatMap(g => g.voiceAliases.split(/[,،]/).map(x => x.trim()).filter(Boolean)))].join("، ");
+    merged.supplierCodes = [...new Set(group.flatMap(g => listOf(g.supplierCodes)))].join(",");
+    const latest = [...group].filter(g => D(g.lastCost || "0").gt(0)).sort((a, b) => (b.lastCostDate || "").localeCompare(a.lastCostDate || ""))[0];
+    if (latest) { merged.lastCost = latest.lastCost; merged.lastCostDate = latest.lastCostDate; }
+    const prices = [...new Set(group.filter(priced).map(g => D(g.unitPrice).toFixed()))];
+    if (prices.length > 1) priceConflicts.push({ code, prices, kept: D(merged.unitPrice).toFixed() });
+    keep.push(merged);
+    remove.push(...others.map(o => o.id));
+  }
+  return { keep, remove, priceConflicts };
+}

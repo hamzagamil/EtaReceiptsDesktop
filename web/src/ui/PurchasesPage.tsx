@@ -21,6 +21,7 @@ export function PurchasesPage({ onItemsChanged }: { onItemsChanged: () => void }
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState("");
   const stop = useRef(false);
+  const syncing = useRef(false);
 
   const loadData = async () => {
     const d = await api.received();
@@ -37,6 +38,8 @@ export function PurchasesPage({ onItemsChanged }: { onItemsChanged: () => void }
   };
 
   const sync = async () => {
+    if (syncing.current) return;
+    syncing.current = true;
     setBusy(true); setErr(""); stop.current = false;
     try {
       let j = await api.syncStart(from);
@@ -50,7 +53,7 @@ export function PurchasesPage({ onItemsChanged }: { onItemsChanged: () => void }
       onItemsChanged();
       if (j.phase === "done") { const d = await api.received(); setFrom(defaultFrom(d.lastSync, d.invoices.length > 0)); }
     } catch (e) { setErr((e as Error).message); }
-    finally { setBusy(false); void loadStatus().catch(() => {}); }
+    finally { setBusy(false); syncing.current = false; void loadStatus().catch(() => {}); }
   };
 
   const running = !!job && ["search", "recent", "lines"].includes(job.phase) && busy;

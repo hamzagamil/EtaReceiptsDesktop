@@ -25,6 +25,8 @@ export function NewReceiptPage({ items, settingsProblems, onIssued }: { items: C
   const [err, setErr] = useState("");
   const [busy, setBusy] = useState(false);
   const priceRef = useRef<HTMLInputElement>(null);
+  // دوستين على «إصدار» ورا بعض ما يطلّعوش إيصالين
+  const issuing = useRef(false);
 
   const byId = useMemo(() => new Map(items.map(i => [i.id, i])), [items]);
   const found = useMemo(() => (q.trim() ? items.filter(i => matches(`${i.name} ${i.itemCode} ${i.internalCode} ${i.voiceAliases}`, q)) : items).slice(0, 100), [items, q]);
@@ -83,6 +85,8 @@ export function NewReceiptPage({ items, settingsProblems, onIssued }: { items: C
   const clear = () => { setLines([]); setSelected(null); setBuyerName(""); setBuyerMobile(""); setErr(""); };
 
   const issue = async () => {
+    if (issuing.current) return;
+    issuing.current = true;
     setBusy(true); setMsg(""); setErr("");
     try {
       const r = await api.issue({
@@ -93,7 +97,7 @@ export function NewReceiptPage({ items, settingsProblems, onIssued }: { items: C
       clear();
       onIssued();
     } catch (e) { setErr((e as Error).message); }
-    finally { setBusy(false); }
+    finally { setBusy(false); issuing.current = false; }
   };
 
   const picked = pickId ? byId.get(pickId) : undefined;

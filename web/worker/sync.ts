@@ -8,7 +8,7 @@ import { fillFromDocument, mergeIntoCatalog, mergeSummaries, parseSearch, search
 import { etaConfigured, etaGet, type EtaEnv } from "./eta-api";
 import {
   batchAll, countReceivedNeedingLines, getReceivedByIds, getSettings, listItems, listReceived, receivedNeedingLines,
-  saveItemStmt, saveReceivedStmt, saveSettingsStmt,
+  insertNewItemStmt, saveItemStmt, saveReceivedStmt, saveSettingsStmt,
 } from "./db";
 
 export interface SyncJob {
@@ -168,7 +168,7 @@ export async function stepJob(env: EtaEnv): Promise<SyncJob> {
         const [items, received] = await Promise.all([listItems(db), listReceived(db)]);
         const { added, updated } = mergeIntoCatalog(items, received);
         job.itemsAdded = added.length; job.itemsUpdated = updated.length;
-        const stmts = [...added, ...updated].map(i => saveItemStmt(db, i));
+        const stmts = [...added.map(i => insertNewItemStmt(db, i)), ...updated.map(i => saveItemStmt(db, i))];
         if (job.found > 0) stmts.push(saveSettingsStmt(db, { ...settings, lastReceivedSyncUtc: new Date().toISOString().replace(/\.\d{3}Z$/, "Z") }));
         await batchAll(db, stmts);
         job.phase = "done"; job.finishedAt = new Date().toISOString();

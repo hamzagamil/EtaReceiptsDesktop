@@ -14,7 +14,7 @@ import { cancelJob, getJob, startJob, stepJob } from "./sync";
 import { isValidDoc, quantitySign } from "../src/core/portal";
 import {
   listReceived, batchAll, ensureSchema, getItem, getReceipt, getSettings, insertReceiptStmt, lastReceiptUuid, listItems, listReceipts, listZips,
-  receiptNumberUsed, receiptStats, receiptsInOrder, saveItemStmt, saveSettingsStmt,
+  receiptNumberUsed, receiptStats, receiptsInOrder, saveItemStmt, saveSettingsStmt, insertNewItemStmt,
 } from "./db";
 
 type App = { Bindings: Env };
@@ -90,7 +90,7 @@ app.post("/settings/import", async c => {
     const existing = await listItems(c.env.DB);
     for (const it of res.items) {
       if (existing.some(x => x.itemType === it.itemType && x.itemCode.trim() === it.itemCode.trim())) continue;
-      stmts.push(saveItemStmt(c.env.DB, it));
+      stmts.push(insertNewItemStmt(c.env.DB, it));
       existing.push(it);
       added++;
     }
@@ -136,7 +136,8 @@ async function saveItem(db: D1Database, item: CatalogItem, rin: string) {
   if (problems.length > 0) throw bad(problems.join("، "));
   const dup = await db.prepare(`SELECT id FROM items WHERE item_type = ? AND item_code = ? AND id <> ?`).bind(item.itemType, item.itemCode, item.id).first();
   if (dup) throw bad("فيه صنف تاني بنفس الكود.", 409);
-  await saveItemStmt(db, item).run();
+  try { await saveItemStmt(db, item).run(); }
+  catch (e) { if (/UNIQUE/i.test(String(e))) throw bad("فيه صنف تاني بنفس الكود.", 409); throw e; }
   return item;
 }
 
