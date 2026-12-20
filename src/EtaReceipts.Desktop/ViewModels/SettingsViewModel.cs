@@ -24,6 +24,40 @@ public partial class SettingsViewModel : ObservableObject
     public System.Collections.ObjectModel.ObservableCollection<MicDevice> Mics { get; } = [];
     [ObservableProperty] private MicDevice? _mic;
 
+    [ObservableProperty] private string _micTestReport = "";
+    [ObservableProperty] private bool _micTesting;
+
+    /// <summary>بيجرب كل طرق التسجيل ثانية ونص لكل واحدة، ويكتب النتيجة هنا وفي الـlog.</summary>
+    [CommunityToolkit.Mvvm.Input.RelayCommand]
+    private async Task TestMic()
+    {
+        if (MicTesting) return;
+        MicTesting = true;
+        MicTestReport = "بجرّب المايك… اتكلم بصوت عادي لحد ما يخلص (ممكن ياخد دقيقة).\n";
+        Log.Info("Mic test started");
+        try
+        {
+            var id = Mic?.Id ?? "";
+            var report = await Task.Run(() => MicRecorder.DiagnoseAsync(id, line =>
+            {
+                Log.Info("Mic: " + line);
+                Avalonia.Threading.Dispatcher.UIThread.Post(() => MicTestReport += line + "\n");
+            }));
+        }
+        catch (Exception e)
+        {
+            Log.Error("Mic test failed", e);
+            MicTestReport += "الاختبار وقف: " + MicRecorder.Describe(e) + "\n";
+        }
+        finally { MicTesting = false; }
+    }
+
+    [CommunityToolkit.Mvvm.Input.RelayCommand]
+    private async Task CopyMicReport()
+    {
+        if (MicTestReport.Length > 0) await _ui.CopyAsync(MicTestReport);
+    }
+
     [CommunityToolkit.Mvvm.Input.RelayCommand]
     private void RefreshMics()
     {

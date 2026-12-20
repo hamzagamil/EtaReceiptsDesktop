@@ -97,9 +97,8 @@ public sealed record MicDevice(string Id, string Name)
 }
 
 /// <summary>
-/// تسجيل من المايك على ويندوز بـWASAPI بالصيغة الأصلية للمايك (غالباً 48kHz ستيريو float)،
-/// وبعدين بنحوّلها في الكود لـ16kHz قناة واحدة. لو WASAPI ما اشتغلش، بنجرب WaveIn بكذا صيغة.
-/// (طلب 16kHz مباشرة من waveInOpen هو اللي كان بيطلّع InvalidParameter على بعض الأجهزة.)
+/// تسجيل من المايك على ويندوز. بنجرب WASAPI بالصيغة الأصلية للمايك، وبعدين WaveIn على كل جهاز وكل صيغة،
+/// وكل ده على thread من نوع MTA. بنسجّل في الـlog كل محاولة ورقم الغلطة (HRESULT) بتاعها.
 /// </summary>
 public sealed class MicRecorder : IDisposable
 {
@@ -117,19 +116,53 @@ public sealed class MicRecorder : IDisposable
         get { try { return ListDevices().Count; } catch { return 0; } }
     }
 
-    /// <summary>المايكات الشغالة على الجهاز.</summary>
+    /// <summary>المايكات الشغالة على الجهاز (WASAPI).</summary>
     public static List<MicDevice> ListDevices()
     {
         var list = new List<MicDevice>();
         if (!OperatingSystem.IsWindows()) return list;
         try
         {
-            using var en = new NAudio.CoreAudioApi.MMDeviceEnumerator();
-            foreach (var d in en.EnumerateAudioEndPoints(NAudio.CoreAudioApi.DataFlow.Capture, NAudio.CoreAudioApi.DeviceState.Active))
-                list.Add(new MicDevice(d.ID, d.FriendlyName));
+            OnMta(() =>
+            {
+                using var en = new NAudio.CoreAudioApi.MMDeviceEnumerator();
+                foreach (var d in en.EnumerateAudioEndPoints(NAudio.CoreAudioApi.DataFlow.Capture, NAudio.CoreAudioApi.DeviceState.Active))
+                    list.Add(new MicDevice(d.ID, d.FriendlyName));
+                return 0;
+            });
         }
         catch { }
         return list;
+    }
+
+    /// <summary>وصف الغلطة مع رقمها، عشان نعرف السبب الحقيقي.</summary>
+    public static string Describe(Exception e)
+    {
+        if (e is AggregateException { InnerException: not null } a) e = a.InnerException;
+        var code = e is NAudio.MmException mm ? $"MMRESULT {mm.Result} ({(int)mm.Result}) from {mm.Function}" : $"HRESULT 0x{e.HResult:X8}";
+        return $"{e.GetType().Name}: {e.Message} [{code}]";
+    }
+
+    /// <summary>ويندوز سامح لبرامج الديسكتوب تستخدم المايك؟ (من الريجستري، null لو مش معروف)</summary>
+    public static (bool? Allowed, string Details) PrivacyCheck()
+    {
+        if (!OperatingSystem.IsWindows()) return (null, "not windows");
+        const string path = @"Software\Microsoft\Windows\CurrentVersion\CapabilityAccessManager\ConsentStore\microphone";
+        string? Read(Microsoft.Win32.RegistryKey root, string sub)
+        {
+            try { using var k = root.OpenSubKey(sub); return k?.GetValue("Value") as string; } catch { return null; }
+        }
+        var machine = Read(Microsoft.Win32.Registry.LocalMachine, path);
+        var user = Read(Microsoft.Win32.Registry.CurrentUser, path);
+        var desktop = Read(Microsoft.Win32.Registry.CurrentUser, path + @"\NonPackaged");
+        var details = $"device={machine ?? "?"}, user={user ?? "?"}, desktopApps={desktop ?? "?"}";
+        bool? allowed = (machine, user, desktop) switch
+        {
+            ("Deny", _, _) or (_, "Deny", _) or (_, _, "Deny") => false,
+            _ when machine is null && user is null && desktop is null => null,
+            _ => true,
+        };
+        return (allowed, details);
     }
 
     /// <summary>deviceId فاضي = المايك الافتراضي في ويندوز.</summary>
@@ -137,57 +170,79 @@ public sealed class MicRecorder : IDisposable
     {
         if (IsRecording) return;
         if (!OperatingSystem.IsWindows()) throw new InvalidOperationException("التسجيل من المايك شغال على ويندوز بس.");
+        var (allowed, privacy) = PrivacyCheck();
+        Trace?.Invoke("Privacy: " + privacy);
         var errors = new List<string>();
-        foreach (var attempt in Attempts(deviceId))
+        foreach (var (label, make) in Attempts(deviceId))
         {
             try
             {
-                var (cap, name) = attempt();
-                Begin(cap, name);
+                OnMta(() =>
+                {
+                    var cap = make();
+                    Begin(cap, label);
+                    return 0;
+                });
                 return;
             }
-            catch (Exception e) { errors.Add(e.Message); Trace?.Invoke("Mic attempt failed: " + e.Message); }
+            catch (Exception e)
+            {
+                var d = Describe(e);
+                errors.Add($"{label}: {d}");
+                Trace?.Invoke($"Attempt failed: {label}: {d}");
+            }
         }
-        throw new InvalidOperationException("مفيش طريقة تسجيل نفعت: " + string.Join(" | ", errors));
+        throw new MicUnavailableException(allowed, errors);
     }
 
-    private IEnumerable<Func<(IWaveIn, string)>> Attempts(string? deviceId)
+    /// <summary>كل المحاولات بالترتيب: WASAPI (المختار ثم الافتراضي بأدواره) ثم WaveIn على كل جهاز.</summary>
+    private static IEnumerable<(string, Func<IWaveIn>)> Attempts(string? deviceId)
     {
-        // 1) WASAPI بالمايك المختار أو الافتراضي، بصيغته الأصلية
-        yield return () =>
+        var ids = new List<(string Label, string? Id, NAudio.CoreAudioApi.Role? Role)>();
+        if (!string.IsNullOrEmpty(deviceId)) ids.Add(("chosen", deviceId, null));
+        ids.Add(("default communications", null, NAudio.CoreAudioApi.Role.Communications));
+        ids.Add(("default console", null, NAudio.CoreAudioApi.Role.Console));
+        foreach (var (lbl, id, role) in ids)
         {
-            var en = new NAudio.CoreAudioApi.MMDeviceEnumerator();
-            var dev = string.IsNullOrEmpty(deviceId)
-                ? en.GetDefaultAudioEndpoint(NAudio.CoreAudioApi.DataFlow.Capture, NAudio.CoreAudioApi.Role.Communications)
-                : en.GetDevice(deviceId);
-            return (new NAudio.CoreAudioApi.WasapiCapture(dev) { ShareMode = NAudio.CoreAudioApi.AudioClientShareMode.Shared }, "WASAPI: " + dev.FriendlyName);
-        };
-        // 2) WASAPI بالمايك الافتراضي (لو المختار اتشال)
-        if (!string.IsNullOrEmpty(deviceId))
-            yield return () =>
-            {
-                var en = new NAudio.CoreAudioApi.MMDeviceEnumerator();
-                var dev = en.GetDefaultAudioEndpoint(NAudio.CoreAudioApi.DataFlow.Capture, NAudio.CoreAudioApi.Role.Console);
-                return (new NAudio.CoreAudioApi.WasapiCapture(dev), "WASAPI default: " + dev.FriendlyName);
-            };
-        // 3) WaveIn بصيغ شائعة
-        foreach (var (rate, ch) in new[] { (48000, 1), (44100, 1), (48000, 2), (44100, 2), (16000, 1) })
-            yield return () => (new WaveInEvent { WaveFormat = new WaveFormat(rate, 16, ch), BufferMilliseconds = 100 }, $"WaveIn {rate}Hz x{ch}");
+            yield return ($"WASAPI {lbl}", () => NewWasapi(id, role, null));
+            yield return ($"WASAPI {lbl} PCM16", () => NewWasapi(id, role, 16));
+        }
+        int waveInCount;
+        try { waveInCount = WaveInEvent.DeviceCount; } catch { waveInCount = 0; }
+        var numbers = new List<int> { -1 }; // WAVE_MAPPER
+        for (var i = 0; i < waveInCount; i++) numbers.Add(i);
+        foreach (var n in numbers)
+            foreach (var (rate, ch) in new[] { (16000, 1), (44100, 1), (48000, 1), (48000, 2), (44100, 2) })
+                yield return ($"WaveIn #{n} {rate}Hz x{ch}", () => new WaveInEvent { DeviceNumber = n, WaveFormat = new WaveFormat(rate, 16, ch), BufferMilliseconds = 100 });
+    }
+
+    private static IWaveIn NewWasapi(string? id, NAudio.CoreAudioApi.Role? role, int? bits)
+    {
+        var en = new NAudio.CoreAudioApi.MMDeviceEnumerator();
+        var dev = id is not null ? en.GetDevice(id) : en.GetDefaultAudioEndpoint(NAudio.CoreAudioApi.DataFlow.Capture, role!.Value);
+        var cap = new NAudio.CoreAudioApi.WasapiCapture(dev, false, 100) { ShareMode = NAudio.CoreAudioApi.AudioClientShareMode.Shared };
+        if (bits is int b)
+        {
+            var mix = cap.WaveFormat;
+            cap.WaveFormat = new WaveFormat(mix.SampleRate, b, mix.Channels);
+        }
+        return cap;
     }
 
     private void Begin(IWaveIn cap, string name)
     {
-        _raw = new MemoryStream();
-        _format = cap.WaveFormat;
-        _stopped = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
-        cap.DataAvailable += (_, e) => _raw?.Write(e.Buffer, 0, e.BytesRecorded);
+        var raw = new MemoryStream();
+        var stopped = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        cap.DataAvailable += (_, e) => { lock (raw) raw.Write(e.Buffer, 0, e.BytesRecorded); };
         cap.RecordingStopped += (_, e) =>
         {
-            if (e.Exception is not null) Trace?.Invoke("Recording stopped with error: " + e.Exception.Message);
-            _stopped?.TrySetResult();
+            if (e.Exception is not null) Trace?.Invoke("Recording stopped with error: " + Describe(e.Exception));
+            stopped.TrySetResult();
         };
         try { cap.StartRecording(); }
-        catch { cap.Dispose(); _raw = null; throw; }
+        catch { try { cap.Dispose(); } catch { } throw; }
+        _raw = raw; _stopped = stopped;
+        _format = cap.WaveFormat;
         _capture = cap;
         DeviceName = name;
         Trace?.Invoke($"Recording with {name}, format {_format.SampleRate}Hz x{_format.Channels} {_format.BitsPerSample}bit {_format.Encoding}");
@@ -197,15 +252,19 @@ public sealed class MicRecorder : IDisposable
     public async Task<byte[]> StopAsync()
     {
         if (_capture is null || _raw is null || _format is null) return [];
-        _capture.StopRecording();
+        try { _capture.StopRecording(); } catch (Exception e) { Trace?.Invoke("Stop error: " + Describe(e)); }
         if (_stopped is not null) await Task.WhenAny(_stopped.Task, Task.Delay(3000));
-        _capture.Dispose(); _capture = null;
-        var bytes = _raw.ToArray();
+        try { _capture.Dispose(); } catch { }
+        _capture = null;
+        byte[] bytes;
+        lock (_raw) bytes = _raw.ToArray();
         _raw = null;
         var samples = ToFloats(bytes, _format);
-        Trace?.Invoke($"Recorded {samples.Length / (double)_format.SampleRate / _format.Channels:0.0}s");
+        Trace?.Invoke($"Recorded {samples.Length / (double)_format.SampleRate / _format.Channels:0.0}s, peak {Peak(samples):0.000}");
         return AudioFile.ToWav16kMono(samples, _format.SampleRate, _format.Channels);
     }
+
+    public static float Peak(float[] s) { var p = 0f; foreach (var v in s) p = Math.Max(p, Math.Abs(v)); return p; }
 
     /// <summary>بيحوّل البايتات لأرقام حسب صيغة المايك (float أو PCM 16/24/32 بت).</summary>
     public static float[] ToFloats(byte[] b, WaveFormat f)
@@ -213,6 +272,7 @@ public sealed class MicRecorder : IDisposable
         var isFloat = f.Encoding == WaveFormatEncoding.IeeeFloat
             || (f is WaveFormatExtensible x && x.SubFormat == NAudio.Dmo.AudioMediaSubtypes.MEDIASUBTYPE_IEEE_FLOAT);
         var bps = f.BitsPerSample / 8;
+        if (bps == 0) return [];
         var n = b.Length / bps;
         var o = new float[n];
         for (var i = 0; i < n; i++)
@@ -230,5 +290,117 @@ public sealed class MicRecorder : IDisposable
         return o;
     }
 
-    public void Dispose() => _capture?.Dispose();
+    /// <summary>بيشغّل الكود على thread من نوع MTA (COM بتاع الصوت بيحب كده أكتر من الـUI thread).</summary>
+    internal static T OnMta<T>(Func<T> f)
+    {
+        if (Thread.CurrentThread.GetApartmentState() == ApartmentState.MTA) return f();
+        T result = default!;
+        Exception? error = null;
+        var t = new Thread(() => { try { result = f(); } catch (Exception e) { error = e; } });
+        t.SetApartmentState(ApartmentState.MTA);
+        t.IsBackground = true;
+        t.Start();
+        if (!t.Join(TimeSpan.FromSeconds(15))) throw new TimeoutException("المايك ما ردّش في 15 ثانية");
+        if (error is not null) System.Runtime.ExceptionServices.ExceptionDispatchInfo.Capture(error).Throw();
+        return result;
+    }
+
+    /// <summary>
+    /// تشخيص كامل: إعداد الخصوصية، كل أجهزة الصوت وصيغها، وتجربة كل طريقة تسجيل لمدة قصيرة مع مستوى الصوت.
+    /// </summary>
+    public static async Task<string> DiagnoseAsync(string? deviceId, Action<string>? progress = null, CancellationToken ct = default)
+    {
+        var sb = new System.Text.StringBuilder();
+        void W(string s) { sb.AppendLine(s); progress?.Invoke(s); }
+        W($"Windows {Environment.OSVersion.Version}, 64-bit process={Environment.Is64BitProcess}, thread={Thread.CurrentThread.GetApartmentState()}");
+        if (!OperatingSystem.IsWindows()) { W("مش ويندوز."); return sb.ToString(); }
+        var (allowed, privacy) = PrivacyCheck();
+        W($"Privacy (Settings > Privacy > Microphone): {privacy} → {(allowed is null ? "مش معروف" : allowed.Value ? "مسموح" : "ممنوع")}");
+
+        await Task.Run(() =>
+        {
+            try
+            {
+                using var en = new NAudio.CoreAudioApi.MMDeviceEnumerator();
+                foreach (var role in new[] { NAudio.CoreAudioApi.Role.Communications, NAudio.CoreAudioApi.Role.Console })
+                {
+                    try { W($"Default ({role}): {en.GetDefaultAudioEndpoint(NAudio.CoreAudioApi.DataFlow.Capture, role).FriendlyName}"); }
+                    catch (Exception e) { W($"Default ({role}): {Describe(e)}"); }
+                }
+                foreach (var d in en.EnumerateAudioEndPoints(NAudio.CoreAudioApi.DataFlow.Capture, NAudio.CoreAudioApi.DeviceState.All))
+                {
+                    string name; try { name = d.FriendlyName; } catch { name = "(no name)"; }
+                    var line = $"WASAPI device: {name} | state={d.State} | id={d.ID}";
+                    if (d.State == NAudio.CoreAudioApi.DeviceState.Active)
+                    {
+                        try
+                        {
+                            var mix = d.AudioClient.MixFormat;
+                            line += $" | mix={mix.SampleRate}Hz x{mix.Channels} {mix.BitsPerSample}bit {mix.Encoding}";
+                            try { line += $" | volume={d.AudioEndpointVolume.MasterVolumeLevelScalar:0.00} mute={d.AudioEndpointVolume.Mute}"; } catch { }
+                        }
+                        catch (Exception e) { line += " | mix error: " + Describe(e); }
+                    }
+                    W(line);
+                }
+            }
+            catch (Exception e) { W("WASAPI enumeration failed: " + Describe(e)); }
+
+            try
+            {
+                W($"WaveIn devices: {WaveInEvent.DeviceCount}");
+                for (var i = 0; i < WaveInEvent.DeviceCount; i++)
+                {
+                    try { var c = WaveInEvent.GetCapabilities(i); W($"WaveIn #{i}: {c.ProductName} ({c.Channels} ch)"); }
+                    catch (Exception e) { W($"WaveIn #{i}: {Describe(e)}"); }
+                }
+            }
+            catch (Exception e) { W("WaveIn enumeration failed: " + Describe(e)); }
+        }, ct);
+
+        var worked = new List<string>();
+        foreach (var (label, make) in Attempts(deviceId))
+        {
+            ct.ThrowIfCancellationRequested();
+            var rec = new MicRecorder();
+            try
+            {
+                OnMta(() => { rec.Begin(make(), label); return 0; });
+                await Task.Delay(1500, ct);
+                var wav = await rec.StopAsync();
+                float peak;
+                using (var r = new WaveFileReader(new MemoryStream(wav)))
+                {
+                    var buf = new byte[r.Length];
+                    var read = r.Read(buf, 0, buf.Length);
+                    var s = new float[read / 2];
+                    for (var i = 0; i < s.Length; i++) s[i] = BitConverter.ToInt16(buf, i * 2) / 32768f;
+                    peak = Peak(s);
+                }
+                var ok = peak > 0.0005f;
+                W($"✓ {label}: اشتغل، مستوى الصوت {peak:0.000}{(ok ? "" : " (صامت تقريباً: ممكن الويندوز أو برنامج حماية مانع الصوت، أو المايك مكتوم)")}");
+                worked.Add(label);
+            }
+            catch (OperationCanceledException) { throw; }
+            catch (Exception e) { W($"✗ {label}: {Describe(e)}"); }
+            finally { try { rec.Dispose(); } catch { } }
+        }
+        W(worked.Count > 0
+            ? $"النتيجة: {worked.Count} طريقة اشتغلت. أول واحدة: {worked[0]}."
+            : "النتيجة: ولا طريقة اشتغلت. " + MicUnavailableException.Advice(allowed));
+        return sb.ToString();
+    }
+
+    public void Dispose() { try { _capture?.Dispose(); } catch { } _capture = null; }
+}
+
+/// <summary>كل طرق التسجيل فشلت. فيها نصيحة على حسب السبب الغالب.</summary>
+public sealed class MicUnavailableException(bool? privacyAllowed, IReadOnlyList<string> errors)
+    : Exception(Advice(privacyAllowed) + " (أول غلطة: " + (errors.Count > 0 ? errors[0] : "?") + ")")
+{
+    public IReadOnlyList<string> Errors { get; } = errors;
+
+    public static string Advice(bool? privacyAllowed) => privacyAllowed == false
+        ? "ويندوز مانع البرامج إنها تستخدم المايك. افتح Settings > Privacy & security > Microphone، وشغّل «Microphone access» و«Let desktop apps access your microphone»، وبعدين اقفل البرنامج وافتحه تاني."
+        : "ويندوز رفض فتح المايك من كل الطرق. أغلب الوقت ده بيكون برنامج حماية (زي Kaspersky أو ESET أو Bitdefender) مانع البرامج الجديدة من المايك، فضيف EtaReceiptsDesktop.exe في الاستثناءات أو اسمح له بالمايك. اتأكد كمان إن «Let desktop apps access your microphone» شغال، وإن المايك مش متقفل من Sound settings، وإن مفيش برنامج تاني ماسكه لوحده.";
 }

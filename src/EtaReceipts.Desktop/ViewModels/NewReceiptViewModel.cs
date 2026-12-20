@@ -301,7 +301,12 @@ public partial class NewReceiptViewModel : ObservableObject
                 RecordButtonText = "وقّف وحوّل لنص";
                 VoiceNotes = $"بسجّل دلوقتي من {_mic.DeviceName}… قول الأصناف والكميات والأسعار، مثلاً: اتنين كابريس بمية وتمانية، وعلبة بنادول بخمسين.";
             }
-            catch (Exception e) { Problem("ما قدرتش أبدأ التسجيل من المايك: " + e.Message + ". اتأكد إن المايك متوصل، وإن ويندوز مسموح له يستخدم المايك (Settings > Privacy > Microphone).", e); }
+            catch (MicUnavailableException e)
+            {
+                foreach (var err in e.Errors) Log.Info("Mic: " + err);
+                Problem("ما قدرتش أبدأ التسجيل من المايك. " + e.Message + " وتقدر تدوس «اختبر المايك» في الإعدادات عشان تشوف التفاصيل، أو ارفع ملف صوت بدل التسجيل.", e);
+            }
+            catch (Exception e) { Problem("ما قدرتش أبدأ التسجيل من المايك: " + MicRecorder.Describe(e), e); }
             return;
         }
         RecordButtonText = "ابدأ التسجيل";
