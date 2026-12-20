@@ -6,3 +6,4 @@
 !.env.example
 .cloudflare/
 node_modules/
+public/ocr/

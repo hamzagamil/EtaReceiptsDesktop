@@ -242,7 +242,8 @@ export function mergeSummaries(stored: ReceivedInvoice[], found: readonly Receiv
   return { added, statusChanged };
 }
 
-function findItem(items: readonly CatalogItem[], type: string, code: string): CatalogItem | undefined {
+/** الصنف اللي يخص كود ده: نفس النوع والكود، أو كود مورد متسجل عليه، أو نفس الكود (GS1) لو المورد كتب النوع غلط. */
+export function findItem(items: readonly CatalogItem[], type: string, code: string): CatalogItem | undefined {
   const key = stockKey(type, code);
   return items.find(i => stockKey(i.itemType, i.itemCode) === key)
     ?? items.find(i => supplierCodeList(i).includes(key))

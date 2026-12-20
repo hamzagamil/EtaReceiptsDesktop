@@ -1,6 +1,7 @@
 // نداءات الـAPI. أي رد فيه error بيتحول لـException برسالته.
 import type { AppSettings, CatalogItem } from "../core/catalog";
-import type { ReceiptRecord } from "../core/model";
+import type { ReceiptRecord, TaxRule } from "../core/model";
+import type { ReceivedInvoice } from "../core/portal";
 
 export type Receipt = ReceiptRecord & { seq: number };
 export interface ReceiptStats { total: number; pending: number; oldestPending: string | null }
@@ -14,6 +15,9 @@ export interface ReceivedResponse {
   invoices: { uuid: string; internalId: string; issuerName: string; dateTimeIssued: string; total: string; status: string; kind: number; lines: number | null; valid: boolean }[];
   stock: { itemId: string | null; key: string; name: string; received: string; sold: string; remaining: string; problems: boolean }[];
   lastSync: string;
+}
+export interface ReceivedDetail extends ReceivedInvoice {
+  lines: (ReceivedInvoice["lines"][number] & { goods: boolean; item: { id: string; name: string; unitPrice: string; taxes: TaxRule[] } | null })[];
 }
 export interface SettingsResponse { settings: AppSettings; problems: string[]; nextPreviousUuid: string }
 
@@ -62,6 +66,8 @@ export const api = {
   syncStart: (from: string) => call<SyncJob>("POST", "/received/sync", { from }),
   syncStep: () => call<SyncJob>("POST", "/received/sync/step"),
   syncCancel: () => call<SyncJob | null>("POST", "/received/sync/cancel"),
+  receivedDetail: (uuid: string) => call<ReceivedDetail>("GET", `/received/${encodeURIComponent(uuid)}`),
+  savePrices: (updates: { itemId: string; unitPrice: string }[]) => call<{ updated: number }>("POST", "/items/prices", { updates }),
 };
 
 /** تاريخ UTC بتاع المصلحة → وقت محلي مقروء. */

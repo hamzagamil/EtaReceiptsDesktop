@@ -4,19 +4,22 @@
   "version": "0.1.0",
   "type": "module",
   "scripts": {
-    "dev": "node scripts/fixcase.mjs vite",
-    "build": "node scripts/fixcase.mjs \"npm run typecheck && vite build\"",
+    "dev": "node scripts/copy-ocr.mjs && node scripts/fixcase.mjs vite",
+    "build": "node scripts/copy-ocr.mjs && node scripts/fixcase.mjs \"npm run typecheck && vite build\"",
     "preview": "node scripts/fixcase.mjs vite preview",
     "test": "node scripts/fixcase.mjs vitest run",
     "typecheck": "cf workers types && tsc --noEmit -p tsconfig.json && tsc --noEmit -p tsconfig.worker.json",
     "deploy": "npm run build && cf deploy --prebuilt"
   },
   "dependencies": {
+    "@tesseract.js-data/ara": "^1.0.0",
+    "@tesseract.js-data/eng": "^1.0.0",
     "decimal.js": "^10.6.0",
     "fflate": "^0.8.4",
     "hono": "^5.0.3",
     "react": "^19.3.1",
-    "react-dom": "^19.3.1"
+    "react-dom": "^19.3.1",
+    "tesseract.js": "^7.0.0"
   },
   "devDependencies": {
     "@cloudflare/vite-plugin": "^2.0.0",

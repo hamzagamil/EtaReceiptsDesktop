@@ -11,7 +11,7 @@ import { AccessDenied, requireAccess } from "./access";
 import { apiUrl, EtaAuthFailed, EtaNotConfigured, etaConfigured, etaGet, etaToken } from "./eta-api";
 import { ImportRefused, importItems, importReceived, importReceipts, importState } from "./importer";
 import { cancelJob, getJob, startJob, stepJob } from "./sync";
-import { isValidDoc, quantitySign } from "../src/core/portal";
+import { findItem, isGoods, isValidDoc, quantitySign } from "../src/core/portal";
 import {
   listReceived, batchAll, ensureSchema, getItem, getReceipt, getSettings, insertReceiptStmt, lastReceiptUuid, listItems, listReceipts, listZips,
   receiptNumberUsed, receiptStats, receiptsInOrder, saveItemStmt, saveSettingsStmt, insertNewItemStmt,
@@ -154,6 +154,24 @@ app.put("/items/:id", async c => {
   // أكواد الموردين وآخر سعر شراء بييجوا من المشتريات، مش من الفورم
   const item = { ...cleanItem(body, old.id), supplierCodes: old.supplierCodes, lastCost: old.lastCost, lastCostDate: old.lastCostDate };
   return c.json(await saveItem(db, item, (await getSettings(db)).rin));
+});
+
+/** تحديث أسعار البيع لكذا صنف مرة واحدة (من صفحة أسعار الفواتير، بعد ما تراجعها). */
+app.post("/items/prices", async c => {
+  const db = c.env.DB;
+  const b = await c.req.json<{ updates?: { itemId: string; unitPrice: string }[] }>();
+  if (!Array.isArray(b.updates) || b.updates.length === 0) throw bad("مفيش أسعار");
+  if (b.updates.length > 500) throw bad("لحد 500 صنف في المرة");
+  const stmts: D1PreparedStatement[] = [];
+  for (const u of b.updates) {
+    const price = parseNumber(String(u.unitPrice));
+    if (!price || price.lte(0)) throw bad(`سعر مش صحيح: ${u.unitPrice}`);
+    const it = await getItem(db, String(u.itemId));
+    if (!it) throw bad(`الصنف ${u.itemId} مش موجود`, 404);
+    stmts.push(saveItemStmt(db, { ...it, unitPrice: price.toFixed() }));
+  }
+  await batchAll(db, stmts);
+  return c.json({ updated: stmts.length });
 });
 
 app.delete("/items/:id", async c => {
@@ -305,6 +323,22 @@ app.get("/received", async c => {
     status: i.status, kind: quantitySign(i), lines: i.hasLines ? i.lines.length : null, valid: isValidDoc(i),
   }));
   return c.json({ invoices, stock, lastSync: (await getSettings(db)).lastReceivedSyncUtc });
+});
+
+/** فاتورة مستلمة بسطورها، وكل سطر بالصنف اللي يخصه (سعره الحالي وضرايبه) عشان صفحة تحديث الأسعار. */
+app.get("/received/:uuid", async c => {
+  const db = c.env.DB;
+  const row = await db.prepare(`SELECT json FROM received WHERE uuid = ?`).bind(c.req.param("uuid")).first<{ json: string }>();
+  if (!row) throw bad("الفاتورة مش موجودة", 404);
+  const inv = JSON.parse(row.json) as import("../src/core/portal").ReceivedInvoice;
+  const items = await listItems(db);
+  return c.json({
+    ...inv,
+    lines: inv.lines.map(l => {
+      const it = isGoods(l) ? findItem(items, l.itemType, l.itemCode) : undefined;
+      return { ...l, goods: isGoods(l), item: it ? { id: it.id, name: it.name, unitPrice: it.unitPrice, taxes: it.taxes } : null };
+    }),
+  });
 });
 
 app.post("/received/sync", async c => {
