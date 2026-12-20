@@ -1,0 +1,59 @@
+﻿
+Microsoft Visual Studio Solution File, Format Version 12.00
+# Visual Studio Version 17
+VisualStudioVersion = 17.0.31903.59
+MinimumVisualStudioVersion = 10.0.40219.1
+Project("{2150E333-8FDC-42A3-9474-1A3956D46DE8}") = "src", "src", "{0A1ADF42-87CD-418C-96C6-873ABE524530}"
+EndProject
+Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "EtaReceipts.Core", "src\EtaReceipts.Core\EtaReceipts.Core.csproj", "{4FD9E45A-EB81-4827-9BA3-C692FE361F5B}"
+EndProject
+Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "EtaReceipts.Uploader", "src\EtaReceipts.Uploader\EtaReceipts.Uploader.csproj", "{165D88CE-8B55-4ECA-8590-FEAE8A5986F0}"
+EndProject
+Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "EtaReceipts.Desktop", "src\EtaReceipts.Desktop\EtaReceipts.Desktop.csproj", "{FD637025-B917-4654-BD01-01F47D493F8D}"
+EndProject
+Project("{2150E333-8FDC-42A3-9474-1A3956D46DE8}") = "tests", "tests", "{BD41C0F9-EE06-4909-A2E9-99E70C8D82D5}"
+EndProject
+Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "EtaReceipts.Core.Tests", "tests\EtaReceipts.Core.Tests\EtaReceipts.Core.Tests.csproj", "{F2F8070C-A4FD-48A4-BEFB-DCABDAB813F4}"
+EndProject
+Project("{2150E333-8FDC-42A3-9474-1A3956D46DE8}") = "tools", "tools", "{71D50D9A-FBFA-4DCE-868F-FE97791FE84E}"
+EndProject
+Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "UiSmoke", "tools\UiSmoke\UiSmoke.csproj", "{E969B819-FD7A-4B2A-925A-1DE0F85E2A8C}"
+EndProject
+Global
+	GlobalSection(SolutionConfigurationPlatforms) = preSolution
+		Debug|Any CPU = Debug|Any CPU
+		Release|Any CPU = Release|Any CPU
+	EndGlobalSection
+	GlobalSection(SolutionProperties) = preSolution
+		HideSolutionNode = FALSE
+	EndGlobalSection
+	GlobalSection(ProjectConfigurationPlatforms) = postSolution
+		{4FD9E45A-EB81-4827-9BA3-C692FE361F5B}.Debug|Any CPU.ActiveCfg = Debug|Any CPU
+		{4FD9E45A-EB81-4827-9BA3-C692FE361F5B}.Debug|Any CPU.Build.0 = Debug|Any CPU
+		{4FD9E45A-EB81-4827-9BA3-C692FE361F5B}.Release|Any CPU.ActiveCfg = Release|Any CPU
+		{4FD9E45A-EB81-4827-9BA3-C692FE361F5B}.Release|Any CPU.Build.0 = Release|Any CPU
+		{165D88CE-8B55-4ECA-8590-FEAE8A5986F0}.Debug|Any CPU.ActiveCfg = Debug|Any CPU
+		{165D88CE-8B55-4ECA-8590-FEAE8A5986F0}.Debug|Any CPU.Build.0 = Debug|Any CPU
+		{165D88CE-8B55-4ECA-8590-FEAE8A5986F0}.Release|Any CPU.ActiveCfg = Release|Any CPU
+		{165D88CE-8B55-4ECA-8590-FEAE8A5986F0}.Release|Any CPU.Build.0 = Release|Any CPU
+		{FD637025-B917-4654-BD01-01F47D493F8D}.Debug|Any CPU.ActiveCfg = Debug|Any CPU
+		{FD637025-B917-4654-BD01-01F47D493F8D}.Debug|Any CPU.Build.0 = Debug|Any CPU
+		{FD637025-B917-4654-BD01-01F47D493F8D}.Release|Any CPU.ActiveCfg = Release|Any CPU
+		{FD637025-B917-4654-BD01-01F47D493F8D}.Release|Any CPU.Build.0 = Release|Any CPU
+		{F2F8070C-A4FD-48A4-BEFB-DCABDAB813F4}.Debug|Any CPU.ActiveCfg = Debug|Any CPU
+		{F2F8070C-A4FD-48A4-BEFB-DCABDAB813F4}.Debug|Any CPU.Build.0 = Debug|Any CPU
+		{F2F8070C-A4FD-48A4-BEFB-DCABDAB813F4}.Release|Any CPU.ActiveCfg = Release|Any CPU
+		{F2F8070C-A4FD-48A4-BEFB-DCABDAB813F4}.Release|Any CPU.Build.0 = Release|Any CPU
+		{E969B819-FD7A-4B2A-925A-1DE0F85E2A8C}.Debug|Any CPU.ActiveCfg = Debug|Any CPU
+		{E969B819-FD7A-4B2A-925A-1DE0F85E2A8C}.Debug|Any CPU.Build.0 = Debug|Any CPU
+		{E969B819-FD7A-4B2A-925A-1DE0F85E2A8C}.Release|Any CPU.ActiveCfg = Release|Any CPU
+		{E969B819-FD7A-4B2A-925A-1DE0F85E2A8C}.Release|Any CPU.Build.0 = Release|Any CPU
+	EndGlobalSection
+	GlobalSection(NestedProjects) = preSolution
+		{4FD9E45A-EB81-4827-9BA3-C692FE361F5B} = {0A1ADF42-87CD-418C-96C6-873ABE524530}
+		{165D88CE-8B55-4ECA-8590-FEAE8A5986F0} = {0A1ADF42-87CD-418C-96C6-873ABE524530}
+		{FD637025-B917-4654-BD01-01F47D493F8D} = {0A1ADF42-87CD-418C-96C6-873ABE524530}
+		{F2F8070C-A4FD-48A4-BEFB-DCABDAB813F4} = {BD41C0F9-EE06-4909-A2E9-99E70C8D82D5}
+		{E969B819-FD7A-4B2A-925A-1DE0F85E2A8C} = {71D50D9A-FBFA-4DCE-868F-FE97791FE84E}
+	EndGlobalSection
+EndGlobal

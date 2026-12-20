@@ -1,0 +1,28 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>WinExe</OutputType>
+    <TargetFramework>net8.0</TargetFramework>
+    <AvaloniaUseCompiledBindingsByDefault>true</AvaloniaUseCompiledBindingsByDefault>
+    <ApplicationManifest>app.manifest</ApplicationManifest>
+    <AssemblyName>EtaReceiptsDesktop</AssemblyName>
+    <DebugType>none</DebugType>
+    <Product>الإيصال الإلكتروني - ديسكتوب</Product>
+  </PropertyGroup>
+  <ItemGroup>
+    <PackageReference Include="Avalonia" Version="11.2.3" />
+    <PackageReference Include="Avalonia.Desktop" Version="11.2.3" />
+    <PackageReference Include="Avalonia.Themes.Fluent" Version="11.2.3" />
+    <PackageReference Include="CommunityToolkit.Mvvm" Version="8.3.2" />
+  </ItemGroup>
+  <ItemGroup>
+    <None Include="credentials.example.txt" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
+  </ItemGroup>
+  <ItemGroup>
+    <ProjectReference Include="../EtaReceipts.Core/EtaReceipts.Core.csproj" />
+    <ProjectReference Include="../EtaReceipts.Uploader/EtaReceipts.Uploader.csproj" />
+  </ItemGroup>
+  <!-- نسخة ويندوز محتاجة node بتاع ويندوز بس من Playwright -->
+  <Target Name="TrimPlaywrightNode" AfterTargets="Publish" Condition="$(RuntimeIdentifier.StartsWith('win'))">
+    <RemoveDir Directories="$(PublishDir).playwright/node/linux-x64;$(PublishDir).playwright/node/linux-arm64;$(PublishDir).playwright/node/darwin-x64;$(PublishDir).playwright/node/darwin-arm64" />
+  </Target>
+</Project>

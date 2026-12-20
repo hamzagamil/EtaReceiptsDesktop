@@ -1,0 +1,265 @@
+<Window xmlns="https://github.com/avaloniaui"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        xmlns:vm="using:EtaReceipts.Desktop.ViewModels"
+        xmlns:core="using:EtaReceipts.Core"
+        x:Class="EtaReceipts.Desktop.Views.MainWindow"
+        x:DataType="vm:MainViewModel"
+        Title="الإيصال الإلكتروني - ديسكتوب"
+        Width="1180" Height="780" MinWidth="900" MinHeight="600"
+        FlowDirection="RightToLeft"
+        FontFamily="Segoe UI, Tahoma, Arial, DejaVu Sans"
+        WindowStartupLocation="CenterScreen">
+  <TabControl SelectedIndex="{Binding SelectedTab}" Margin="8">
+
+    <!-- ===================== الإعدادات ===================== -->
+    <TabItem Header="الإعدادات">
+      <ScrollViewer DataContext="{Binding SettingsPage}" x:DataType="vm:SettingsViewModel">
+        <StackPanel Margin="12" Spacing="10" MaxWidth="980" HorizontalAlignment="Left">
+          <TextBlock Classes="h" Text="بيانات البائع والجهاز"/>
+          <TextBlock Classes="note" Text="أسرع طريقة: الزق JSON آخر إيصال من البوابة تحت، ودوس «املا من الإيصال». التطبيق بياخد منه بيانات البائع والسيريال و UUID آخر إيصال والأصناف."/>
+          <Border BorderBrush="#DDD" BorderThickness="1" Padding="10" CornerRadius="6">
+            <StackPanel Spacing="8">
+              <TextBox Text="{Binding ImportText}" AcceptsReturn="True" TextWrapping="Wrap" Height="90" Watermark="الزق هنا JSON إيصال من البوابة (اللي فيه rawDocument)"/>
+              <StackPanel Orientation="Horizontal" Spacing="8">
+                <Button Content="املا من الإيصال" Command="{Binding ImportCommand}"/>
+                <CheckBox Content="ضيف الأصناف اللي في الإيصال لقايمة الأصناف" IsChecked="{Binding ImportItems}"/>
+              </StackPanel>
+              <TextBlock Classes="ok" Text="{Binding ImportMessage}" IsVisible="{Binding ImportMessage, Converter={x:Static StringConverters.IsNotNullOrEmpty}}"/>
+            </StackPanel>
+          </Border>
+
+          <Grid ColumnDefinitions="200,*,200,*" RowDefinitions="Auto,Auto,Auto,Auto,Auto,Auto,Auto" >
+            <Grid.Styles><Style Selector="Grid > TextBlock"><Setter Property="VerticalAlignment" Value="Center"/><Setter Property="Margin" Value="0,4,8,4"/></Style>
+              <Style Selector="Grid > TextBox"><Setter Property="Margin" Value="0,4,16,4"/></Style></Grid.Styles>
+            <TextBlock Grid.Row="0" Grid.Column="0" Text="رقم التسجيل الضريبي (RIN)"/>
+            <TextBox Grid.Row="0" Grid.Column="1" Text="{Binding Model.Rin}" FlowDirection="LeftToRight"/>
+            <TextBlock Grid.Row="0" Grid.Column="2" Text="الاسم التجاري"/>
+            <TextBox Grid.Row="0" Grid.Column="3" Text="{Binding Model.CompanyTradeName}"/>
+
+            <TextBlock Grid.Row="1" Grid.Column="0" Text="كود الفرع"/>
+            <TextBox Grid.Row="1" Grid.Column="1" Text="{Binding Model.BranchCode}" FlowDirection="LeftToRight"/>
+            <TextBlock Grid.Row="1" Grid.Column="2" Text="كود النشاط"/>
+            <TextBox Grid.Row="1" Grid.Column="3" Text="{Binding Model.ActivityCode}" FlowDirection="LeftToRight"/>
+
+            <TextBlock Grid.Row="2" Grid.Column="0" Text="سيريال الجهاز"/>
+            <TextBox Grid.Row="2" Grid.Column="1" Text="{Binding Model.DeviceSerialNumber}" FlowDirection="LeftToRight"/>
+            <TextBlock Grid.Row="2" Grid.Column="2" Text="المحافظة"/>
+            <TextBox Grid.Row="2" Grid.Column="3" Text="{Binding Model.Governate}"/>
+
+            <TextBlock Grid.Row="3" Grid.Column="0" Text="المدينة / القسم"/>
+            <TextBox Grid.Row="3" Grid.Column="1" Text="{Binding Model.RegionCity}"/>
+            <TextBlock Grid.Row="3" Grid.Column="2" Text="الشارع"/>
+            <TextBox Grid.Row="3" Grid.Column="3" Text="{Binding Model.Street}"/>
+
+            <TextBlock Grid.Row="4" Grid.Column="0" Text="رقم المبنى"/>
+            <TextBox Grid.Row="4" Grid.Column="1" Text="{Binding Model.BuildingNumber}" FlowDirection="LeftToRight"/>
+            <TextBlock Grid.Row="4" Grid.Column="2" Text="الرقم البريدي"/>
+            <TextBox Grid.Row="4" Grid.Column="3" Text="{Binding Model.PostalCode}" FlowDirection="LeftToRight"/>
+
+            <TextBlock Grid.Row="5" Grid.Column="0" Text="بادئة رقم الإيصال"/>
+            <TextBox Grid.Row="5" Grid.Column="1" Text="{Binding Model.ReceiptPrefix}" FlowDirection="LeftToRight"/>
+            <TextBlock Grid.Row="5" Grid.Column="2" Text="رقم الإيصال الجاي"/>
+            <TextBox Grid.Row="5" Grid.Column="3" Text="{Binding NextNumberText}" FlowDirection="LeftToRight"/>
+
+            <TextBlock Grid.Row="6" Grid.Column="0" Text="عنوان البوابة"/>
+            <TextBox Grid.Row="6" Grid.Column="1" Grid.ColumnSpan="3" Text="{Binding Model.PortalUrl}" FlowDirection="LeftToRight"/>
+          </Grid>
+
+          <TextBlock Classes="h" Text="سلسلة الإيصالات (previousUUID)"/>
+          <TextBlock Classes="note" Text="تطبيق المصلحة بيبعت previousUUID فاضي والإيصال بيتقبل. هنا كل إيصال بيتربط باللي قبله، وأول واحد بيتربط بآخر إيصال من تطبيق المصلحة لو كتبت الـUUID بتاعه. لو المصلحة رفضت الربط، اقفل الاختيار ده."/>
+          <CheckBox Content="اربط كل إيصال بالإيصال اللي قبله" IsChecked="{Binding Model.ChainPreviousUuid}"/>
+          <Grid ColumnDefinitions="200,*">
+            <TextBlock VerticalAlignment="Center" Text="UUID آخر إيصال من تطبيق المصلحة"/>
+            <TextBox Grid.Column="1" Text="{Binding Model.FirstPreviousUuid}" FlowDirection="LeftToRight" Watermark="64 حرف، اختياري"/>
+          </Grid>
+          <TextBlock Classes="note" Text="{Binding NextPreviewText}" FlowDirection="RightToLeft"/>
+
+          <TextBlock Classes="h" Text="أكواد الأصناف من البوابة"/>
+          <StackPanel Orientation="Horizontal" Spacing="8">
+            <TextBlock VerticalAlignment="Center" Text="حدّث الأكواد تلقائياً كل"/>
+            <TextBox Text="{Binding SyncDaysText}" MinWidth="60" FlowDirection="LeftToRight"/>
+            <TextBlock VerticalAlignment="Center" Text="يوم، لما التطبيق يفتح البوابة ويسجّل دخول (0 = بإيدك بس)"/>
+          </StackPanel>
+
+          <TextBlock Classes="h" Text="فولدر ملفات الـZIP"/>
+          <StackPanel Orientation="Horizontal" Spacing="8">
+            <TextBox Text="{Binding Model.ExportFolder}" MinWidth="500" FlowDirection="LeftToRight" Watermark="فاضي = Documents\ETA Receipts"/>
+            <Button Content="اختار فولدر" Command="{Binding PickExportFolderCommand}"/>
+          </StackPanel>
+
+          <StackPanel Orientation="Horizontal" Spacing="8" Margin="0,8,0,0">
+            <Button Content="حفظ" Command="{Binding SaveCommand}" Classes="accent" MinWidth="120"/>
+          </StackPanel>
+          <TextBlock Classes="ok" Text="{Binding Message}"/>
+          <TextBlock Classes="warn" Text="{Binding Problems}"/>
+        </StackPanel>
+      </ScrollViewer>
+    </TabItem>
+
+    <!-- ===================== الأصناف ===================== -->
+    <TabItem Header="الأصناف">
+      <Grid DataContext="{Binding ItemsPage}" x:DataType="vm:ItemsViewModel" ColumnDefinitions="*,380" Margin="8">
+        <ListBox ItemsSource="{Binding Rows}" SelectedItem="{Binding Selected}">
+          <ListBox.ItemTemplate>
+            <DataTemplate x:DataType="vm:ItemRow">
+              <Grid ColumnDefinitions="*,170,110,110">
+                <TextBlock Text="{Binding Name}" TextWrapping="Wrap"/>
+                <TextBlock Grid.Column="1" Text="{Binding Code}" FlowDirection="LeftToRight" HorizontalAlignment="Right"/>
+                <TextBlock Grid.Column="2" Text="{Binding Price}"/>
+                <TextBlock Grid.Column="3" Text="{Binding Tax}"/>
+              </Grid>
+            </DataTemplate>
+          </ListBox.ItemTemplate>
+        </ListBox>
+        <StackPanel Grid.Column="1" Margin="12,0,0,0" Spacing="6">
+          <TextBlock Classes="h" Text="بيانات الصنف"/>
+          <TextBlock Text="الاسم"/>
+          <TextBox Text="{Binding Name}"/>
+          <TextBlock Text="نوع الكود"/>
+          <ComboBox ItemsSource="{Binding ItemTypes}" SelectedItem="{Binding ItemType}" MinWidth="120"/>
+          <TextBlock Text="كود الصنف عند المصلحة (GS1 أرقام، أو EGS بالشكل EG-RIN-كودك)"/>
+          <TextBox Text="{Binding ItemCode}" FlowDirection="LeftToRight"/>
+          <TextBlock Text="الكود الداخلي (اختياري)"/>
+          <TextBox Text="{Binding InternalCode}" FlowDirection="LeftToRight"/>
+          <TextBlock Text="الوحدة"/>
+          <ComboBox ItemsSource="{Binding UnitTypes}" SelectedItem="{Binding UnitType}" MinWidth="120"/>
+          <TextBlock Text="السعر قبل الضريبة (جنيه)"/>
+          <TextBox Text="{Binding PriceText}" FlowDirection="LeftToRight"/>
+          <CheckBox Content="عليه ضريبة قيمة مضافة 14٪ (T1 / V009)" IsChecked="{Binding Vat14}"/>
+          <StackPanel Orientation="Horizontal" Margin="0,8,0,0">
+            <Button Content="حفظ" Command="{Binding SaveCommand}" Classes="accent"/>
+            <Button Content="صنف جديد" Command="{Binding NewCommand}"/>
+            <Button Content="مسح" Command="{Binding DeleteCommand}"/>
+          </StackPanel>
+          <TextBlock Classes="note" Text="{Binding Message}"/>
+        </StackPanel>
+      </Grid>
+    </TabItem>
+
+    <!-- ===================== إيصال جديد ===================== -->
+    <TabItem Header="إيصال جديد">
+      <Grid DataContext="{Binding NewReceiptPage}" x:DataType="vm:NewReceiptViewModel" RowDefinitions="Auto,Auto,*,Auto,Auto,Auto" Margin="8">
+        <TextBlock Classes="warn" Text="{Binding SettingsWarning}" Margin="0,0,0,8"/>
+        <StackPanel Grid.Row="1" Orientation="Horizontal" Spacing="8">
+          <ComboBox ItemsSource="{Binding Items}" SelectedItem="{Binding SelectedItem}" MinWidth="380" PlaceholderText="اختار صنف">
+            <ComboBox.ItemTemplate>
+              <DataTemplate x:DataType="core:CatalogItem">
+                <TextBlock Text="{Binding Name}"/>
+              </DataTemplate>
+            </ComboBox.ItemTemplate>
+          </ComboBox>
+          <TextBlock Text="الكمية" VerticalAlignment="Center"/>
+          <TextBox Text="{Binding QuantityText}" MinWidth="70" FlowDirection="LeftToRight"/>
+          <TextBlock Text="خصم (جنيه)" VerticalAlignment="Center"/>
+          <TextBox Text="{Binding DiscountText}" MinWidth="70" FlowDirection="LeftToRight"/>
+          <Button Content="ضيف" Command="{Binding AddLineCommand}"/>
+          <Button Content="شيل السطر" Command="{Binding RemoveLineCommand}"/>
+        </StackPanel>
+        <ListBox Grid.Row="2" ItemsSource="{Binding Lines}" SelectedItem="{Binding SelectedLine}" Margin="0,8">
+          <ListBox.ItemTemplate>
+            <DataTemplate x:DataType="vm:DraftLine">
+              <Grid ColumnDefinitions="*,110,110,110,110">
+                <TextBlock Text="{Binding Name}" TextWrapping="Wrap"/>
+                <TextBlock Grid.Column="1" Text="{Binding QtyText}"/>
+                <TextBlock Grid.Column="2" Text="{Binding PriceText}"/>
+                <TextBlock Grid.Column="3" Text="{Binding DiscountText}"/>
+                <TextBlock Grid.Column="4" Text="{Binding TotalText}" FontWeight="SemiBold"/>
+              </Grid>
+            </DataTemplate>
+          </ListBox.ItemTemplate>
+        </ListBox>
+        <StackPanel Grid.Row="3" Orientation="Horizontal" Spacing="8">
+          <TextBlock Text="الدفع" VerticalAlignment="Center"/>
+          <ComboBox ItemsSource="{Binding Payments}" SelectedItem="{Binding Payment}" MinWidth="100"/>
+          <TextBlock Text="اسم العميل (اختياري)" VerticalAlignment="Center"/>
+          <TextBox Text="{Binding BuyerName}" MinWidth="180"/>
+          <TextBlock Text="موبايل (اختياري)" VerticalAlignment="Center"/>
+          <TextBox Text="{Binding BuyerMobile}" MinWidth="140" FlowDirection="LeftToRight"/>
+        </StackPanel>
+        <TextBlock Grid.Row="4" Text="{Binding Totals}" FontSize="16" FontWeight="SemiBold" Margin="0,10"/>
+        <StackPanel Grid.Row="5" Spacing="6">
+          <StackPanel Orientation="Horizontal">
+            <Button Content="إصدار الإيصال" Command="{Binding IssueCommand}" Classes="accent" MinWidth="160"/>
+            <Button Content="فضّي" Command="{Binding ClearCommand}"/>
+          </StackPanel>
+          <TextBlock Classes="ok" Text="{Binding Message}"/>
+        </StackPanel>
+      </Grid>
+    </TabItem>
+
+    <!-- ===================== الإيصالات ===================== -->
+    <TabItem Header="الإيصالات">
+      <Grid DataContext="{Binding ReceiptsPage}" x:DataType="vm:ReceiptsViewModel" RowDefinitions="Auto,*,Auto" ColumnDefinitions="*,*" Margin="8">
+        <TextBlock Grid.ColumnSpan="2" Text="{Binding Header}" Margin="0,0,0,8"/>
+        <ListBox Grid.Row="1" ItemsSource="{Binding Rows}" SelectedItem="{Binding Selected}">
+          <ListBox.ItemTemplate>
+            <DataTemplate x:DataType="vm:ReceiptRow">
+              <StackPanel>
+                <StackPanel Orientation="Horizontal" Spacing="12">
+                  <TextBlock Text="{Binding Number}" FontWeight="SemiBold" FlowDirection="LeftToRight"/>
+                  <TextBlock Text="{Binding Date}" FlowDirection="LeftToRight"/>
+                  <TextBlock Text="{Binding Total}" FontWeight="SemiBold"/>
+                </StackPanel>
+                <TextBlock Text="{Binding Summary}" Classes="note"/>
+                <TextBlock Text="{Binding State}" Classes="note"/>
+              </StackPanel>
+            </DataTemplate>
+          </ListBox.ItemTemplate>
+        </ListBox>
+        <TextBox Grid.Row="1" Grid.Column="1" Text="{Binding Details}" IsReadOnly="True" TextWrapping="Wrap" AcceptsReturn="True" FlowDirection="LeftToRight" FontFamily="Consolas, DejaVu Sans Mono, monospace" Margin="8,0,0,0"/>
+        <StackPanel Grid.Row="2" Grid.ColumnSpan="2" Spacing="6" Margin="0,8,0,0">
+          <StackPanel Orientation="Horizontal">
+            <Button Content="انسخ الـUUID" Command="{Binding CopyUuidCommand}"/>
+            <Button Content="انسخ الـJSON" Command="{Binding CopyJsonCommand}"/>
+            <Button Content="افحص السلسلة" Command="{Binding CheckChainCommand}"/>
+          </StackPanel>
+          <TextBlock Classes="note" Text="{Binding Message}"/>
+        </StackPanel>
+      </Grid>
+    </TabItem>
+
+    <!-- ===================== ZIP والرفع ===================== -->
+    <TabItem Header="ZIP والرفع">
+      <ScrollViewer DataContext="{Binding ExportPage}" x:DataType="vm:ExportViewModel">
+        <StackPanel Margin="12" Spacing="10" MaxWidth="980" HorizontalAlignment="Left">
+          <TextBlock Classes="h" Text="1. اعمل ملف ZIP"/>
+          <TextBlock Text="{Binding PendingText}"/>
+          <TextBlock Classes="note" Text="كل ملف JSON جواه لحد 500 إيصال ومش أكبر من 2.5 ميجا، وكل ZIP لحد 100 ملف ومش أكبر من 25 ميجا، زي حدود صفحة Upload Receipts."/>
+          <StackPanel Orientation="Horizontal">
+            <Button Content="اعمل ZIP بالإيصالات الجديدة" Command="{Binding ExportCommand}" Classes="accent"/>
+            <Button Content="افتح الفولدر" Command="{Binding OpenFolderCommand}"/>
+          </StackPanel>
+          <TextBlock Text="{Binding Folder}" Classes="note" FlowDirection="LeftToRight" HorizontalAlignment="Left"/>
+          <TextBlock Classes="ok" Text="{Binding Message}"/>
+
+          <TextBlock Classes="h" Text="ملفات الـZIP"/>
+          <ListBox ItemsSource="{Binding Zips}" SelectedItem="{Binding SelectedZip}" MaxHeight="220">
+            <ListBox.ItemTemplate>
+              <DataTemplate x:DataType="vm:ZipRow">
+                <StackPanel Orientation="Horizontal" Spacing="12">
+                  <TextBlock Text="{Binding Name}" FlowDirection="LeftToRight"/>
+                  <TextBlock Text="{Binding Info}" Classes="note"/>
+                </StackPanel>
+              </DataTemplate>
+            </ListBox.ItemTemplate>
+          </ListBox>
+          <Button Content="رجّع إيصالات الملف ده لقايمة الانتظار (لو الرفع فشل)" Command="{Binding ReturnToPendingCommand}"/>
+
+          <TextBlock Classes="h" Text="2. ارفعه على البوابة"/>
+          <TextBlock Classes="note" Text="التطبيق بيفتح البوابة في Edge أو Chrome. تسجيل الدخول والباسورد والكود عليك انت، والتطبيق ما بيشوفهمش ولا بيحفظهم. بعد ما تفتح صفحة Upload Receipts، التطبيق بيختار الملف في خانة الرفع، وانت اللي بتدوس upload."/>
+          <StackPanel Orientation="Horizontal">
+            <Button Content="افتح البوابة" Command="{Binding OpenPortalCommand}" IsEnabled="{Binding !Busy}"/>
+            <Button Content="حط الملف في صفحة الرفع" Command="{Binding AttachZipCommand}" IsEnabled="{Binding !Busy}"/>
+          </StackPanel>
+          <TextBlock Classes="ok" Text="{Binding PortalMessage}"/>
+          <TextBlock Classes="note" Text="لو فيه credentials.txt جنب التطبيق، بيسجّل الدخول بيه، وأي كود تحقق أو captcha عليك انت. الملف ده الباسورد فيه نص عادي على جهازك."/>
+
+          <TextBlock Classes="h" Text="3. حدّث أكواد الأصناف من البوابة"/>
+          <TextBlock Classes="note" Text="بعد الدخول، التطبيق بيقرا كل أكوادك المعتمدة (GS1 و EGS) من البوابة ويضيف الجديد بس لقايمة الأصناف. الأصناف الموجودة ما بتتغيرش، وما بيتعملش أي تعديل على البوابة."/>
+          <Button Content="حدّث الأكواد من البوابة" Command="{Binding SyncCodesCommand}" IsEnabled="{Binding !Busy}" HorizontalAlignment="Left"/>
+          <TextBlock Classes="ok" Text="{Binding CodesMessage}"/>
+        </StackPanel>
+      </ScrollViewer>
+    </TabItem>
+  </TabControl>
+</Window>

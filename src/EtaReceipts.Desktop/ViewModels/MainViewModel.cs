@@ -1,0 +1,32 @@
+using CommunityToolkit.Mvvm.ComponentModel;
+using EtaReceipts.Core;
+
+namespace EtaReceipts.Desktop.ViewModels;
+
+public partial class MainViewModel : ObservableObject
+{
+    public ReceiptBook Book { get; }
+    public SettingsViewModel SettingsPage { get; }
+    public ItemsViewModel ItemsPage { get; }
+    public NewReceiptViewModel NewReceiptPage { get; }
+    public ReceiptsViewModel ReceiptsPage { get; }
+    public ExportViewModel ExportPage { get; }
+
+    [ObservableProperty] private int _selectedTab;
+
+    public string DataFolder => Book.Store.Folder;
+
+    public MainViewModel(ReceiptBook book, IUi ui)
+    {
+        Book = book;
+        ReceiptsPage = new ReceiptsViewModel(book, ui);
+        ExportPage = new ExportViewModel(book, ui, () => ReceiptsPage.Refresh());
+        ItemsPage = new ItemsViewModel(book);
+        NewReceiptPage = new NewReceiptViewModel(book, () => { ReceiptsPage.Refresh(); ExportPage.Refresh(); });
+        SettingsPage = new SettingsViewModel(book, ui, () => { ItemsPage.Refresh(); NewReceiptPage.Refresh(); });
+        ItemsPage.Changed = NewReceiptPage.Refresh;
+        ExportPage.ItemsChanged = () => { ItemsPage.Refresh(); NewReceiptPage.Refresh(); };
+        // لو الإعدادات ناقصة نفتح عليها
+        SelectedTab = book.Settings.Problems().Count > 0 ? 0 : 2;
+    }
+}

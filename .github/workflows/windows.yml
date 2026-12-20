@@ -1,0 +1,24 @@
+name: Build Windows app
+
+on:
+  push:
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: windows-latest
+    env:
+      AVALONIA_TELEMETRY_OPTOUT: "1"
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: "8.0.x"
+      - name: Test
+        run: dotnet test tests/EtaReceipts.Core.Tests -c Release
+      - name: Publish
+        run: dotnet publish src/EtaReceipts.Desktop -c Release -r win-x64 --self-contained true -o out/EtaReceiptsDesktop
+      - uses: actions/upload-artifact@v4
+        with:
+          name: EtaReceiptsDesktop-win-x64
+          path: out/EtaReceiptsDesktop
