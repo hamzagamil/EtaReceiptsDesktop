@@ -53,21 +53,38 @@ export function mergeWords(base: readonly OcrWord[], extra: readonly OcrWord[]):
 }
 
 /**
- * بيجمّع كلمات الصفحة في صفوف حسب مكانها الرأسي (مش حسب تقسيم Tesseract)، عشان جداول الفواتير:
- * كلمات الصف الواحد بتبقى على نفس الارتفاع تقريباً حتى لو بينها خطوط الجدول.
+ * بيجمّع كلمات الصفحة في صفوف (مش حسب تقسيم Tesseract)، عشان جداول الفواتير:
+ * كل كلمة بتتوصل بأقرب كلمة على يمينها لو متداخلين رأسياً (نص ارتفاعهم على الأقل)، والصف = الكلمات المتوصلة.
+ * كده الصف بيمشي مع ميل الورقة أو انحناءها (صورة موبايل بزاوية)، مش خط أفقي ثابت.
  */
 export function wordsToRows(words: readonly OcrWord[]): OcrLine[] {
   const ws = words.filter(w => w.text.trim()).map(w => ({ w, cy: (w.y0 + w.y1) / 2, h: Math.max(1, w.y1 - w.y0) }));
   if (ws.length === 0) return [];
   const hs = ws.map(x => x.h).sort((a, b) => a - b);
-  const tol = hs[Math.floor(hs.length / 2)] * 0.6;
-  ws.sort((a, b) => a.cy - b.cy);
-  const rows: { cy: number; items: typeof ws }[] = [];
-  for (const x of ws) {
-    const r = rows.at(-1);
-    if (r && Math.abs(x.cy - r.cy) <= tol) { r.items.push(x); r.cy = r.items.reduce((t, i) => t + i.cy, 0) / r.items.length; }
-    else rows.push({ cy: x.cy, items: [x] });
+  const mh = hs[Math.floor(hs.length / 2)];
+  const parent = ws.map((_, i) => i);
+  const find = (i: number): number => (parent[i] === i ? i : (parent[i] = find(parent[i])));
+  const order = ws.map((_, i) => i).sort((a, b) => ws[a].w.x0 - ws[b].w.x0);
+  for (const i of order) {
+    const a = ws[i];
+    let best = -1, bestGap = Infinity;
+    for (const j of order) {
+      if (j === i) continue;
+      const b = ws[j];
+      const gap = b.w.x0 - a.w.x1;
+      if (gap < -0.3 * mh || gap > 15 * mh || b.w.x0 <= a.w.x0) continue;
+      const overlap = Math.min(a.w.y1, b.w.y1) - Math.max(a.w.y0, b.w.y0);
+      // كلمة طويلة جداً (زي خط فاضل من الجدول) ما تربطش صفين ببعض
+      if (overlap < 0.5 * Math.min(a.h, b.h) || Math.max(a.h, b.h) > 3 * mh) continue;
+      const score = gap + 4 * Math.abs(a.cy - b.cy);
+      if (score < bestGap) { bestGap = score; best = j; }
+    }
+    if (best >= 0) parent[find(i)] = find(best);
   }
+  const groups = new Map<number, typeof ws>();
+  ws.forEach((x, i) => { const r = find(i); (groups.get(r) ?? groups.set(r, []).get(r)!).push(x); });
+  const rows = [...groups.values()].map(items => ({ cy: items.reduce((t, i) => t + i.cy, 0) / items.length, items }));
+  rows.sort((a, b) => a.cy - b.cy);
   // جوه الصف: من اليمين للشمال (عربي)؛ الأرقام بتتقرا كل واحد لوحده فالترتيب ما بيفرقش في المطابقة
   return rows.map(r => {
     const sorted = r.items.map(i => i.w).sort((a, b) => b.x0 - a.x0);
@@ -191,9 +208,9 @@ export function matchLines(ocr: readonly OcrLine[], lines: readonly ReceivedLine
   const xs = [...priceCands.values()].filter(c => c.length === 1).map(c => c[0].x).sort((a, b) => a - b);
   const columnX = xs.length ? xs[Math.floor(xs.length / 2)] : null;
 
-  return lines.map((line, index) => {
+  const picks = lines.map((line, index) => {
     const c = byLine.get(index);
-    if (!c) return { line, index, ocr: null, evidence: [], publicPrice: null, alternatives: [], confidence: "none" as Confidence };
+    if (!c) return { line, index, ocr: null, evidence: [] as string[], publicPrice: null as string | null, alternatives: [] as string[], confidence: "none" as Confidence, pc: [] as NumToken[], chosen: null as NumToken | null, strong: false };
     const pc = priceCands.get(index) ?? [];
     let chosen: NumToken | null = null;
     if (pc.length === 1) chosen = pc[0];
@@ -205,28 +222,36 @@ export function matchLines(ocr: readonly OcrLine[], lines: readonly ReceivedLine
     const alternatives = pc.filter(t => t !== chosen).map(t => strip(t.value));
     let publicPrice = chosen ? strip(chosen.value) : null;
 
-    // مراجعة بالخصم المطبوع: سعر الجمهور × (1 − الخصم) لازم يطلع سعر الشراء.
-    // لو مطابق ده تأكيد؛ لو مش مطابق غالباً الرقم اتقرا غلط (148.20 اتقرا 140)، فبنقترح المحسوب من الخصم وبنقلل الثقة.
-    const cost = D(lines[index].unitCostEgp || "0");
-    const pcts = percentsIn(ocr[c.oi]);
-    if (cost.gt(0) && pcts.length > 0) {
-      const fits = (v: Decimal) => pcts.some(p => near(v.times(D(1).minus(p.div(100))), cost, cost.times(0.002).plus(0.02)));
-      const derived = pcts.map(p => r2(cost.div(D(1).minus(p.div(100)))))
-        .filter(v => v.gt(cost.times(MIN_RATIO)) && v.lte(cost.times(MAX_RATIO)));
-      if (chosen && fits(chosen.value)) {
-        evidence.push("الخصم");
-      } else if (derived.length > 0) {
-        const alt = pc.find(t => fits(t.value));
-        const suggestion = alt ? strip(alt.value) : strip(derived[0]);
-        if (publicPrice && publicPrice !== suggestion && !alternatives.includes(publicPrice)) alternatives.unshift(publicPrice);
-        const i = alternatives.indexOf(suggestion);
-        if (i >= 0) alternatives.splice(i, 1);
-        publicPrice = suggestion;
-        evidence.push(alt ? "الخصم" : "محسوب من الخصم");
-        confidence = alt && strong ? "medium" : "low";
-      }
-    }
-    return { line, index, ocr: ocr[c.oi], evidence, publicPrice, alternatives, confidence };
+    return { line, index, ocr: ocr[c.oi], evidence, publicPrice, alternatives, confidence, pc, chosen, strong };
+  });
+
+  // مراجعة بالخصم المطبوع: سعر الجمهور × (1 − الخصم) = سعر الشراء. بنصدّقها بس لو سطرين تانيين على الأقل
+  // في نفس الفاتورة بيأكدوها (بعض الموردين بيطبعوا خصم مش هو الفرق الفعلي، أو بيحسبوا الضريبة جواه).
+  // لو مش مطابق في سطر، غالباً الرقم اتقرا غلط (148.20 اتقرا 140)، فبنقترح المحسوب من الخصم وبنقلل الثقة.
+  const check = picks.map(r => {
+    if (!r.ocr) return null;
+    const cost = D(r.line.unitCostEgp || "0");
+    const pcts = percentsIn(r.ocr);
+    if (cost.lte(0) || pcts.length === 0) return null;
+    const fits = (v: Decimal) => pcts.some(p => near(v.times(D(1).minus(p.div(100))), cost, cost.times(0.002).plus(0.02)));
+    return { cost, pcts, fits, ok: !!r.chosen && fits(r.chosen.value) };
+  });
+  const confirmed = check.filter(c => c?.ok).length;
+  return picks.map((r, i) => {
+    const { pc, chosen, strong, ...m } = r;
+    const k = check[i];
+    if (!k) return m;
+    if (k.ok) return { ...m, evidence: [...m.evidence, "الخصم"] };
+    if (confirmed < 2) return m;
+    const derived = k.pcts.map(p => r2(k.cost.div(D(1).minus(p.div(100))))).filter(v => v.gt(k.cost.times(MIN_RATIO)) && v.lte(k.cost.times(MAX_RATIO)));
+    if (derived.length === 0) return m;
+    const alt = pc.find(t => k.fits(t.value));
+    const suggestion = alt ? strip(alt.value) : strip(derived[0]);
+    const alternatives = [...m.alternatives];
+    if (m.publicPrice && m.publicPrice !== suggestion && !alternatives.includes(m.publicPrice)) alternatives.unshift(m.publicPrice);
+    const j = alternatives.indexOf(suggestion);
+    if (j >= 0) alternatives.splice(j, 1);
+    return { ...m, publicPrice: suggestion, alternatives, evidence: [...m.evidence, alt ? "الخصم" : "محسوب من الخصم"], confidence: (alt && strong ? "medium" : "low") as Confidence };
   });
 }
 

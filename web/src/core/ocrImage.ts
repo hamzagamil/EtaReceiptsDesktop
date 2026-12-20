@@ -39,16 +39,13 @@ export function binarize(img: Gray, t = 0.15, windowFrac = 1 / 24): Gray {
   return { data: out, w, h };
 }
 
-/**
- * ميل الصفحة بالدرجات (موجب = السطور نازلة ناحية اليمين). بندوّر على الزاوية اللي بتخلي
- * عدد البكسلات السودا في كل صف أحدّ ما يمكن (السطور وخطوط الجدول بتبقى قمم واضحة).
- */
-export function estimateSkew(bw: Gray, maxDeg = 6, stepDeg = 0.2): number {
+/** الميل وقوته: score عالي = سطور أفقية واضحة. */
+export function skewScan(bw: Gray, maxDeg = 6, stepDeg = 0.2): { deg: number; score: number } {
   const { data, w, h } = bw;
   const step = Math.max(1, Math.round(Math.max(w, h) / 1000));
   const pts: number[] = [];
   for (let y = 0; y < h; y += step) for (let x = 0; x < w; x += step) if (data[y * w + x] === 0) pts.push(x, y);
-  if (pts.length < 200) return 0;
+  if (pts.length < 200) return { deg: 0, score: 0 };
   const bins = new Float64Array(Math.ceil((h + w * Math.tan((maxDeg * Math.PI) / 180) * 2) / step) + 4);
   const off = w * Math.tan((maxDeg * Math.PI) / 180);
   let best = 0, bestScore = -1;
@@ -60,7 +57,56 @@ export function estimateSkew(bw: Gray, maxDeg = 6, stepDeg = 0.2): number {
     for (let i = 1; i < bins.length; i++) { const d = bins[i] - bins[i - 1]; score += d * d; }
     if (score > bestScore) { bestScore = score; best = deg; }
   }
-  return Math.round(best * 100) / 100;
+  // بنقسم على عدد النقط عشان المقارنة بين اتجاهين تبقى عادلة
+  return { deg: Math.round(best * 100) / 100, score: bestScore / (pts.length / 2) };
+}
+
+/**
+ * ميل الصفحة بالدرجات (موجب = السطور نازلة ناحية اليمين). بندوّر على الزاوية اللي بتخلي
+ * عدد البكسلات السودا في كل صف أحدّ ما يمكن (السطور وخطوط الجدول بتبقى قمم واضحة).
+ */
+export function estimateSkew(bw: Gray, maxDeg = 6, stepDeg = 0.2): number {
+  return skewScan(bw, maxDeg, stepDeg).deg;
+}
+
+/** لف ربع لفة (q مرات، مع عقارب الساعة). */
+export function rotateQuarter(img: Gray, q: number): Gray {
+  const t = ((q % 4) + 4) % 4;
+  if (t === 0) return img;
+  const { data, w, h } = img;
+  const W = t === 2 ? w : h, H = t === 2 ? h : w;
+  const out = new Uint8Array(w * h);
+  for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) {
+    const v = data[y * w + x];
+    if (t === 1) out[x * W + (h - 1 - y)] = v;
+    else if (t === 2) out[(h - 1 - y) * W + (w - 1 - x)] = v;
+    else out[(w - 1 - x) * W + y] = v;
+  }
+  return { data: out, w: W, h: H };
+}
+
+/** صورة أصغر (أطول ضلع max) عشان الحسابات السريعة. */
+export function downscale(img: Gray, max: number): Gray {
+  const f = Math.max(1, Math.ceil(Math.max(img.w, img.h) / max));
+  if (f === 1) return img;
+  const w = Math.floor(img.w / f), h = Math.floor(img.h / f);
+  const out = new Uint8Array(w * h);
+  for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) {
+    let m = 255;
+    for (let dy = 0; dy < f; dy++) for (let dx = 0; dx < f; dx++) m = Math.min(m, img.data[(y * f + dy) * img.w + x * f + dx]);
+    out[y * w + x] = m;
+  }
+  return { data: out, w, h };
+}
+
+/**
+ * الصورة متصورة بالعرض (السطور رأسية)؟ بنقارن وضوح السطور أفقي ورأسي على نسخة صغيرة أبيض وأسود.
+ * بيقول بس محور السطور؛ لو مقلوبة (180) ده بيتعرف من ثقة الـOCR.
+ */
+export function textIsVertical(bw: Gray): boolean {
+  const small = downscale(bw, 800);
+  const h = skewScan(small, 4, 0.5).score, v = skewScan(rotateQuarter(small, 1), 4, 0.5).score;
+  return v > h * 1.15;
 }
 
 /** بيلف الصورة عشان السطور تبقى أفقية (ميل deg من estimateSkew)؛ الأطراف بتبقى بيضا. */
@@ -132,4 +178,22 @@ export function prepareForOcr(img: Gray): { image: Gray; skewDeg: number } {
 /** للتجربة من غير canvas. */
 export function prepareGray(g: Uint8Array, w: number, h: number): Uint8Array {
   return prepareForOcr({ data: g, w, h }).image.data;
+}
+
+/**
+ * بيعدّل اتجاه الصورة (ربع لفات): لو السطور رأسية بنجرب 90 و270، غير كده 0 و180،
+ * وبنختار اللي الـOCR بيقراه بثقة أعلى على نسخة صغيرة. confidence بترجع ثقة القراية (0–100).
+ * بنقف بدري لو أول اتجاه اتقرا كويس (أغلب الصور).
+ */
+export async function autoOrient(img: Gray, confidence: (g: Gray) => Promise<number>, good = 70): Promise<{ image: Gray; quarter: number; tried: { quarter: number; conf: number }[] }> {
+  const small = binarize(downscale(img, 1400));
+  const candidates = textIsVertical(small) ? [1, 3] : [0, 2];
+  const tried: { quarter: number; conf: number }[] = [];
+  for (const q of candidates) {
+    const conf = await confidence(rotateQuarter(small, q));
+    tried.push({ quarter: q, conf });
+    if (conf >= good) break;
+  }
+  const best = tried.reduce((a, b) => (b.conf > a.conf ? b : a));
+  return { image: rotateQuarter(img, best.quarter), quarter: best.quarter, tried };
 }

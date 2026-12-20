@@ -116,12 +116,19 @@ describe("discount check", () => {
     expect(m.confidence).toBe("high");
     expect(m.evidence).toContain("الخصم");
   });
+  const others = [L({ description: "بنادول", internalCode: "1739", quantity: "2", unitCostEgp: "38.4", total: "76.8" }),
+    L({ description: "كونجستال", internalCode: "4790", quantity: "1", unitCostEgp: "37.6", total: "37.6" })];
+  const otherRows = [row("1739", "بنادول", "2", "48.00", "20%", "38.40", "76.80"), row("4790", "كونجستال", "1", "47.00", "20%", "37.60", "37.60")];
   it("replaces a misread price with the one the discount gives, and asks for review", () => {
-    const [m] = matchLines([row("2215", "كريم", "3", "140", "25%", "111.15", "333.45")], [line]);
+    const [m] = matchLines([row("2215", "كريم", "3", "140", "25%", "111.15", "333.45"), ...otherRows], [line, ...others]);
     expect(m.publicPrice).toBe("148.2");
     expect(m.alternatives).toContain("140");
     expect(m.confidence).toBe("low");
     expect(m.evidence).toContain("محسوب من الخصم");
+  });
+  it("trusts the printed discount only when other rows of the invoice agree with it", () => {
+    // سطر لوحده: الخصم مش متأكد منه، فالرقم اللي اتقرا بيفضل
+    expect(matchLines([row("2215", "كريم", "3", "140", "25%", "111.15", "333.45")], [line])[0].publicPrice).toBe("140");
   });
   it("leaves rows without a discount as they were", () => {
     const [m] = matchLines([row("2215", "كريم", "3", "148.20", "111.15", "333.45")], [line]);

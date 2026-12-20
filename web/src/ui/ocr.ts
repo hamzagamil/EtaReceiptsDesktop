@@ -2,7 +2,7 @@
 // ملفات المحرك واللغات بتتخدم من التطبيق (/ocr، شوف scripts/copy-ocr.mjs) وبتتحفظ في المتصفح بعد أول مرة.
 import { createWorker, OEM, PSM, type Worker } from "tesseract.js";
 import { mergeWords, wordsToRows, type OcrLine, type OcrWord } from "../core/invoiceMatch";
-import { prepareForOcr, rgbaToGray } from "../core/ocrImage";
+import { autoOrient, prepareForOcr, rgbaToGray, type Gray } from "../core/ocrImage";
 
 let worker: Promise<Worker> | null = null;
 let onProgress: ((text: string) => void) | null = null;
@@ -30,7 +30,17 @@ function getWorker(): Promise<Worker> {
  * الصورة بالاتجاه الصح وبحجم مناسب للقراية (~2400 بكسل أطول ضلع)، وبعدين (core/ocrImage):
  * أبيض وأسود بعتبة محلية (ضل الموبايل والإضاءة)، تعديل الميل، وشيل خطوط الجدول.
  */
-async function prepare(file: Blob): Promise<{ canvas: HTMLCanvasElement; skewDeg: number }> {
+function toCanvas(g: Gray): HTMLCanvasElement {
+  const canvas = document.createElement("canvas");
+  canvas.width = g.w; canvas.height = g.h;
+  const ctx = canvas.getContext("2d")!;
+  const img = ctx.createImageData(g.w, g.h);
+  for (let p = 0, i = 0; p < g.data.length; p++, i += 4) { img.data[i] = img.data[i + 1] = img.data[i + 2] = g.data[p]; img.data[i + 3] = 255; }
+  ctx.putImageData(img, 0, 0);
+  return canvas;
+}
+
+async function prepare(file: Blob, w: Worker): Promise<{ canvas: HTMLCanvasElement; skewDeg: number; quarter: number }> {
   const bmp = await createImageBitmap(file, { imageOrientation: "from-image" });
   const scale = Math.min(3, 2400 / Math.max(bmp.width, bmp.height));
   const canvas = document.createElement("canvas");
@@ -39,11 +49,11 @@ async function prepare(file: Blob): Promise<{ canvas: HTMLCanvasElement; skewDeg
   const ctx = canvas.getContext("2d", { willReadFrequently: true })!;
   ctx.drawImage(bmp, 0, 0, canvas.width, canvas.height);
   bmp.close();
-  const img = ctx.getImageData(0, 0, canvas.width, canvas.height);
-  const { image, skewDeg } = prepareForOcr(rgbaToGray(img.data, canvas.width, canvas.height));
-  for (let p = 0, i = 0; p < image.data.length; p++, i += 4) { img.data[i] = img.data[i + 1] = img.data[i + 2] = image.data[p]; img.data[i + 3] = 255; }
-  ctx.putImageData(img, 0, 0);
-  return { canvas, skewDeg };
+  const gray = rgbaToGray(ctx.getImageData(0, 0, canvas.width, canvas.height).data, canvas.width, canvas.height);
+  // الصورة متصورة بالعرض أو مقلوبة: بنجرب الاتجاهات على نسخة صغيرة وناخد اللي بيتقري أحسن
+  const o = await autoOrient(gray, async g => (await w.recognize(toCanvas(g))).data.confidence);
+  const { image, skewDeg } = prepareForOcr(o.image);
+  return { canvas: toCanvas(image), skewDeg, quarter: o.quarter };
 }
 
 export interface OcrResult { text: string; lines: OcrLine[]; confidence: number; skewDeg: number }
@@ -56,7 +66,7 @@ export async function readInvoiceImage(file: Blob, progress?: (text: string) => 
     // وبعدين إحنا بنجمّع الكلمات في صفوف حسب مكانها
     await w.setParameters({ tessedit_pageseg_mode: PSM.SPARSE_TEXT, preserve_interword_spaces: "1", tessedit_char_whitelist: "" });
     progress?.("بجهّز الصورة");
-    const { canvas, skewDeg } = await prepare(file);
+    const { canvas, skewDeg } = await prepare(file, w);
     const toWords = (data: Awaited<ReturnType<Worker["recognize"]>>["data"]): OcrWord[] =>
       (data.blocks ?? []).flatMap(b => b.paragraphs.flatMap(p => p.lines.flatMap(l => l.words)))
         .map(x => ({ text: x.text, x0: x.bbox.x0, x1: x.bbox.x1, y0: x.bbox.y0, y1: x.bbox.y1, conf: x.confidence }));

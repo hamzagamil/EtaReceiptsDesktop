@@ -1,6 +1,6 @@
 // تجهيز صورة الفاتورة قبل الـOCR: عتبة محلية، الميل، وخطوط الجدول. صور صناعية صغيرة.
 import { describe, expect, it } from "vitest";
-import { binarize, deskew, estimateSkew, removeLines, type Gray } from "../src/core/ocrImage";
+import { binarize, deskew, estimateSkew, removeLines, rotateQuarter, textIsVertical, type Gray } from "../src/core/ocrImage";
 
 const blank = (w: number, h: number, v = 255): Gray => ({ data: new Uint8Array(w * h).fill(v), w, h });
 const set = (g: Gray, x: number, y: number, v: number) => { if (x >= 0 && x < g.w && y >= 0 && y < g.h) g.data[y * g.w + x] = v; };
@@ -52,5 +52,22 @@ describe("removeLines", () => {
     expect(at(out, 150, 30)).toBe(255);
     expect(at(out, 42, 65)).toBe(0);
     expect(at(out, 62, 108)).toBe(0);
+  });
+});
+
+describe("orientation", () => {
+  it("rotates by quarter turns and back", () => {
+    const g: Gray = { data: Uint8Array.from([1, 2, 3, 4, 5, 6]), w: 3, h: 2 };
+    const r = rotateQuarter(g, 1);
+    expect([r.w, r.h]).toEqual([2, 3]);
+    expect([...r.data]).toEqual([4, 1, 5, 2, 6, 3]);
+    expect([...rotateQuarter(r, 3).data]).toEqual([...g.data]);
+    expect([...rotateQuarter(g, 2).data]).toEqual([6, 5, 4, 3, 2, 1]);
+  });
+  it("tells a sideways page from an upright one", () => {
+    const bw = binarize(page(600, 400, 0));
+    expect(textIsVertical(bw)).toBe(false);
+    expect(textIsVertical(rotateQuarter(bw, 1))).toBe(true);
+    expect(textIsVertical(rotateQuarter(bw, 3))).toBe(true);
   });
 });
