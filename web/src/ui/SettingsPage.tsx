@@ -95,6 +95,16 @@ export function SettingsPage({ onSaved }: { onSaved: () => void }) {
         </label>
         <p className="note">الإيصال الجاي هيتربط بـ: <span className="ltr">{nextPrev || "(فاضي)"}</span></p>
 
+        <h2>المخزون والإرسال</h2>
+        <label>المخزون يبدأ من يوم (فواتير الشراء والمرتجعات والإيصالات اللي قبله ما بتتحسبش في المخزون)
+          <input className="ltr" type="date" value={s.stockStartDate} onChange={e => set("stockStartDate", e.target.value)} />
+        </label>
+        <label className="check"><input type="checkbox" checked={s.autoSubmit} onChange={e => set("autoSubmit", e.target.checked)} /> ابعت الإيصالات للمصلحة لوحدها (كل 10 دقايق). الإيصالات اللي فيها صنف عليه قيد صرف بتستنى موافقتك.</label>
+        <label>كود GPC لطلبات أكواد EGS الجديدة (8 أرقام، الأدوية: 10005845)
+          <input className="ltr" value={s.defaultGpc} onChange={e => set("defaultGpc", e.target.value)} />
+        </label>
+        <label className="check"><input type="checkbox" checked={s.autoRequestCodes} onChange={e => set("autoRequestCodes", e.target.checked)} /> اطلب أكواد الأصناف لوحدها: طلب استخدام كود GS1 للباركود اللي مش مسجل استخدامه ليك، أو كود EGS جديد للصنف اللي ليه كود EGS عند المورد بس.</label>
+
         <div className="row" style={{ marginTop: "1rem" }}>
           <button className="primary" onClick={save} disabled={busy}>حفظ</button>
           {msg && <span className="ok">{msg}</span>}

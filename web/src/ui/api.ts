@@ -1,4 +1,5 @@
 import type { HeldReceipt } from "../core/held";
+import type { AutoCodeLog } from "../core/autocodes";
 import type { CodeRequest, EgsRequestInput, GpcCode } from "../core/codes";
 // نداءات الـAPI. أي رد فيه error بيتحول لـException برسالته.
 import type { AppSettings, CatalogItem } from "../core/catalog";
@@ -6,7 +7,7 @@ import type { ReceiptRecord, TaxRule } from "../core/model";
 import type { ReceivedInvoice } from "../core/portal";
 
 export type Receipt = ReceiptRecord & { seq: number; etaStatus?: string; etaErrors?: string[] };
-export interface EtaSubmitStatus { configured: boolean; using: "pos" | "erp" | null; serial: string; pending: number; late: number; counts: Record<string, number> }
+export interface EtaSubmitStatus { configured: boolean; using: "pos" | "erp" | null; autoSubmit: boolean; serial: string; pending: number; late: number; counts: Record<string, number> }
 export interface ReceiptStats { total: number; pending: number; oldestPending: string | null }
 export interface SyncJob {
   phase: "search" | "recent" | "lines" | "done" | "failed"; message: string; errors: string[];
@@ -27,6 +28,8 @@ export interface CodeRequestsResponse {
   parents: GpcCode[]; linked: string[]; added: number;
   /** الرقم الداخلي الجاي لكود EGS جديد (null من غير رقم تسجيل). */
   nextNumber: number | null;
+  /** كود GPC الافتراضي من الإعدادات (الأدوية). */
+  defaultGpc: string;
 }
 export interface SettingsResponse { settings: AppSettings; problems: string[]; nextPreviousUuid: string }
 
@@ -64,7 +67,7 @@ export const api = {
   issue: (body: {
     lines: { itemId: string; quantity: string; unitPrice?: string | null; discount?: string | null }[];
     buyer: { name?: string; mobileNumber?: string }; paymentMethod: string; savePrices: boolean;
-  }) => call<ReceiptRecord>("POST", "/receipts", body),
+  }) => call<ReceiptRecord | { held: HeldReceipt }>("POST", "/receipts", body),
   /** إيصال مستني أكواد EGS: بيتصدر لوحده لما المصلحة توافق على الأكواد. */
   holdReceipt: (body: {
     lines: { itemId: string; quantity: string; unitPrice?: string | null; discount?: string | null }[];
@@ -80,7 +83,10 @@ export const api = {
 
   etaSubmitStatus: () => call<EtaSubmitStatus>("GET", "/eta/submit/status"),
   /** uuids: إيصالات معينة تتبعت تاني (اللي اترفضت أو Invalid)؛ من غيرها كل اللي لسه ما اتبعتش. */
-  etaSubmit: (uuids?: string[]) => call<{ sent: number; accepted: number; rejected: number; stopped: string | null }>("POST", "/eta/submit", uuids ? { uuids } : {}),
+  etaSubmit: (uuids?: string[]) => call<{ sent: number; accepted: number; rejected: number; needApproval: number; stopped: string | null }>("POST", "/eta/submit", uuids ? { uuids } : {}),
+  etaApprovals: () => call<{ receipts: { uuid: string; receiptNumber: string; issuedUtc: string; totalAmount: string; summary: string; reasons: string[] }[] }>("GET", "/eta/submit/approvals"),
+  autoCodesLog: (day?: string) => call<{ day: string; entries: AutoCodeLog[] }>("GET", "/codes/auto-log" + (day ? `?day=${day}` : "")),
+  autoRequestNow: () => call<{ entries: AutoCodeLog[] }>("POST", "/codes/auto-request"),
   etaSubmitCheck: () => call<{ checked: number; valid: number; invalid: number; waiting: number }>("POST", "/eta/submit/check"),
   zips: () => call<{ zips: { name: string; receipts: number; exportedAt: string }[]; stats: ReceiptStats }>("GET", "/zips"),
   makeZips: () => call<{ zips: { name: string; receipts: number; files: number }[] }>("POST", "/zips"),

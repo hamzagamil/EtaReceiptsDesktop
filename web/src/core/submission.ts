@@ -5,7 +5,7 @@
 // هنا قراية الردود بس (من غير شبكة)؛ الاتصال في worker/eta-receipts.ts.
 
 /** حالة الإيصال عند المصلحة. "" = لسه ما اتبعتش مباشرة. */
-export type EtaReceiptStatus = "" | "submitted" | "valid" | "invalid" | "cancelled" | "rejected";
+export type EtaReceiptStatus = "" | "submitted" | "valid" | "invalid" | "cancelled" | "rejected" | "needs_approval";
 
 export interface SubmitResult {
   submissionUuid: string;

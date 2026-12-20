@@ -3,16 +3,17 @@ import { Defaults } from "../core/model";
 import { show, parseNumber, strip } from "../core/money";
 import { isOwnCode, supplierCodeList, type CatalogItem } from "../core/catalog";
 import { CodeRequests, EgsRequest } from "./EgsRequest";
+import { AutoCodes } from "./AutoCodes";
 import { api, matches } from "./api";
 
 const UNIT_TYPES = ["EA", "BOX", "KGM", "GRM", "LTR", "PCE"];
 
 interface Form {
   id: string | null; name: string; itemType: string; itemCode: string; internalCode: string; unitType: string;
-  price: string; vat14: boolean; voiceAliases: string;
+  price: string; vat14: boolean; voiceAliases: string; restricted: boolean;
 }
 
-const emptyForm: Form = { id: null, name: "", itemType: "GS1", itemCode: "", internalCode: "", unitType: "EA", price: "", vat14: false, voiceAliases: "" };
+const emptyForm: Form = { id: null, name: "", itemType: "GS1", itemCode: "", internalCode: "", unitType: "EA", price: "", vat14: false, voiceAliases: "", restricted: false };
 
 export function ItemsPage({ items, rin, sold, remaining, reload }: { items: CatalogItem[]; rin: string; sold: Record<string, string>; remaining: Record<string, string>; reload: () => Promise<void> }) {
   const [requestFor, setRequestFor] = useState<string | null>(null);
@@ -27,7 +28,7 @@ export function ItemsPage({ items, rin, sold, remaining, reload }: { items: Cata
 
   const pick = (i: CatalogItem) => {
     setF({ id: i.id, name: i.name, itemType: i.itemType, itemCode: i.itemCode, internalCode: i.internalCode, unitType: i.unitType,
-      price: i.unitPrice === "0" ? "" : i.unitPrice, vat14: i.taxes.some(t => t.taxType === "T1"), voiceAliases: i.voiceAliases });
+      price: i.unitPrice === "0" ? "" : i.unitPrice, vat14: i.taxes.some(t => t.taxType === "T1"), voiceAliases: i.voiceAliases, restricted: !!i.restricted });
     setMsg(""); setErr("");
   };
   useEffect(() => { if (f.id && !items.some(i => i.id === f.id)) setF(emptyForm); }, [items, f.id]);
@@ -40,6 +41,7 @@ export function ItemsPage({ items, rin, sold, remaining, reload }: { items: Cata
       const body = {
         name: f.name, itemType: f.itemType, itemCode: f.itemCode, internalCode: f.internalCode, unitType: f.unitType,
         unitPrice: f.price.trim() || "0", taxes: f.vat14 ? [Defaults.vat14, ...otherTaxes] : otherTaxes, voiceAliases: f.voiceAliases,
+        restricted: f.restricted,
       };
       const saved = old ? await api.updateItem({ ...old, ...body }) : await api.createItem(body);
       await reload();
@@ -95,7 +97,7 @@ export function ItemsPage({ items, rin, sold, remaining, reload }: { items: Cata
             <tbody>
               {found.slice(0, 300).map(i => (
                 <tr key={i.id} className={"click" + (i.id === f.id ? " sel" : "")} onClick={() => pick(i)}>
-                  <td>{i.name}</td>
+                  <td>{i.name}{i.restricted && <span className="note"> · قيد صرف</span>}</td>
                   <td className="ltr note">{i.itemType} {i.itemCode || <span className="warn">من غير كود</span>}</td>
                   <td className="num">{parseNumber(i.unitPrice)?.gt(0) ? show(i.unitPrice) : <span className="warn">من غير سعر</span>}</td>
                   <td className="note">{i.taxes.length ? i.taxes.map(t => `${t.taxType} ${strip(t.rate)}٪`).join(" + ") : "بدون"}</td>
@@ -122,6 +124,7 @@ export function ItemsPage({ items, rin, sold, remaining, reload }: { items: Cata
           </label>
           <label>السعر قبل الضريبة (جنيه)<input className="ltr" inputMode="decimal" value={f.price} onChange={e => set("price", e.target.value)} /></label>
           <label className="check"><input type="checkbox" checked={f.vat14} onChange={e => set("vat14", e.target.checked)} /> عليه ضريبة قيمة مضافة 14٪ (T1 / V009)</label>
+          <label className="check"><input type="checkbox" checked={f.restricted} onChange={e => set("restricted", e.target.checked)} /> عليه قيد صرف (الإيصال اللي فيه ما بيتبعتش للمصلحة غير بموافقتك)</label>
           <label>أسماء بتتقال بالصوت (اختياري، مفصولة بفاصلة)<input value={f.voiceAliases} onChange={e => set("voiceAliases", e.target.value)} placeholder="مثلاً: بنادول احمر، بنادول اكسترا" /></label>
           {f.id && (() => {
             const it = items.find(i => i.id === f.id);
@@ -159,6 +162,7 @@ export function ItemsPage({ items, rin, sold, remaining, reload }: { items: Cata
             : <p className="note">الصنف ده مالوش كود معتمد باسمك. <button onClick={() => setRequestFor(it.id)}>اطلب له كود EGS من المصلحة</button></p>;
         })()}
         <CodeRequests onChanged={() => void reload()} />
+        <AutoCodes onChanged={() => void reload()} />
       </div>
     </div>
   );

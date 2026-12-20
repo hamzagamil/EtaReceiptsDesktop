@@ -20,6 +20,8 @@ export interface CatalogItem {
   /** آخر سعر شراء للوحدة قبل الضريبة. */
   lastCost: string;
   lastCostDate: string;
+  /** صنف عليه قيد صرف (زي أدوية الجدول): الإيصال اللي فيه ما بيتبعتش للمصلحة لوحده، لازم البائع يوافق. */
+  restricted?: boolean;
 }
 
 export function newItemId(): string { return crypto.randomUUID().replace(/-/g, "").slice(0, 8); }
@@ -104,6 +106,14 @@ export interface AppSettings {
   lastCodeSyncUtc: string;
   lastReceivedSyncUtc: string;
   portalUrl: string;
+  /** المخزون بيبدأ من اليوم ده (YYYY-MM-DD بتوقيت القاهرة): فواتير الشراء والمرتجعات والإيصالات اللي قبله ما بتتحسبش في المخزون. */
+  stockStartDate: string;
+  /** الإيصالات بتتبعت للمصلحة لوحدها (ما عدا اللي فيها صنف عليه قيد صرف). */
+  autoSubmit: boolean;
+  /** الأصناف اللي مالهاش كود مسموحلك بيه: طلب الكود بيتعمل لوحده (استخدام GS1، أو EGS جديد). */
+  autoRequestCodes: boolean;
+  /** كود GPC (مستوى 4، 8 أرقام) لطلبات أكواد EGS الجديدة اللي بتتعمل لوحدها. */
+  defaultGpc: string;
 }
 
 export function defaultSettings(): AppSettings {
@@ -112,6 +122,10 @@ export function defaultSettings(): AppSettings {
     governate: "", regionCity: "", street: "", buildingNumber: "", postalCode: "", additionalInformation: "",
     receiptPrefix: "D-", nextReceiptNumber: 1, firstPreviousUuid: "", chainPreviousUuid: true,
     codeSyncEveryDays: 7, lastCodeSyncUtc: "", lastReceivedSyncUtc: "", portalUrl: "https://invoicing.eta.gov.eg",
+    // اليوم اللي حمزة اختاره كبداية المخزون
+    stockStartDate: "2026-12-20", autoSubmit: true, autoRequestCodes: true,
+    // كود GPC للأدوية اللي حمزة اختاره
+    defaultGpc: "10005845",
   };
 }
 

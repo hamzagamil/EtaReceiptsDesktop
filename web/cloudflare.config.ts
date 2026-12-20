@@ -11,8 +11,8 @@ export default defineConfig(ctx => ({
 		workersDev: true,
 		previewUrls: false,
 		assets: { notFoundHandling: "single-page-application" },
-		// كل نص ساعة: الإيصالات المستنية أكواد EGS (لو فيه) بتتفحص وبتتصدر لما الأكواد تتقبل (worker/index.ts: scheduled)
-		triggers: [triggers.scheduled({ schedule: "*/30 * * * *" })],
+		// كل 10 دقايق: الإيصالات المستنية أكواد، طلبات الأكواد الآلية، الإرسال الآلي للمصلحة، ومتابعة الحالة (worker/index.ts: periodic)
+		triggers: [triggers.scheduled({ schedule: "*/10 * * * *" })],
 		env: {
 			// الإعدادات والأصناف والإيصالات. الجداول بتتعمل لوحدها أول مرة (worker/db.ts).
 			DB: bindings.d1({ name: "eta-receipts" }),

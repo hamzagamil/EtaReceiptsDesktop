@@ -96,7 +96,8 @@ export function NewReceiptPage({ items, rin, settingsProblems, onIssued, onItems
         lines: lines.map(l => ({ itemId: l.itemId, quantity: l.quantity, unitPrice: l.price || null, discount: l.discount || null })),
         buyer: { name: buyerName, mobileNumber: buyerMobile }, paymentMethod: payment, savePrices,
       });
-      setMsg(`اتصدر الإيصال ${r.receiptNumber} بإجمالي ${show(r.totalAmount)} ج.`);
+      if ("held" in r) setMsg(`الإيصال (${show(r.held.totalAmount)} ج) مستني أكواد: ${r.held.note}. أول ما الأكواد تتقبل بيتصدر ويتبعت للمصلحة لوحده. تقدر تتابعه في صفحة الإيصالات.`);
+      else setMsg(`اتصدر الإيصال ${r.receiptNumber} بإجمالي ${show(r.totalAmount)} ج.`);
       clear();
       onIssued();
     } catch (e) { setErr((e as Error).message); }
@@ -186,7 +187,7 @@ export function NewReceiptPage({ items, rin, settingsProblems, onIssued, onItems
             {calc.error && <p className="warn">{calc.error}</p>}
           </div>
           <div className="row">
-            <button className="primary" onClick={issue} disabled={busy || lines.length === 0 || calc.missing > 0 || !!calc.error || settingsProblems.length > 0 || needCode.length > 0}>إصدار الإيصال</button>
+            <button className="primary" onClick={issue} disabled={busy || lines.length === 0 || calc.missing > 0 || !!calc.error || settingsProblems.length > 0}>{needCode.length ? "إصدار (هيستنى الأكواد)" : "إصدار الإيصال"}</button>
             {needCode.length > 0 && (
               <button onClick={hold} disabled={busy || lines.length === 0 || calc.missing > 0 || !!calc.error || settingsProblems.length > 0}
                 title="للأصناف اللي طلبت لها كود EGS ولسه المصلحة ما وافقتش">احفظه لحد ما الأكواد تتقبل</button>

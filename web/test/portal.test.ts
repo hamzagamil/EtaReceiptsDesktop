@@ -144,3 +144,41 @@ describe("portal codes", () => {
     expect(totalPages).toBe(12);
   });
 });
+
+describe("المخزون من تاريخ معين", () => {
+  const line = (code: string, q: number) => `{"description":"صنف","itemType":"GS1","itemCode":"${code}","quantity":${q},"unitValue":{"amountEGP":10}}`;
+  const doc = (uuid: string, date: string, type: string, lines: string[]) => {
+    const d = inv({ uuid, status: "Valid", documentType: type, dateTimeIssued: date });
+    fillFromDocument(d, `{"document":{"invoiceLines":[${lines.join(",")}]}}`);
+    return d;
+  };
+  const item = newItem({ name: "صنف", itemType: "GS1", itemCode: "6221000000017" });
+  const FROM = "2026-12-20";
+
+  it("فواتير قبل اليوم ما بتدخلش المخزون", () => {
+    const old = doc("O", "2026-12-19T20:00:00Z", "i", [line("6221000000017", 10)]);   // 22:00 القاهرة يوم 19
+    const today = doc("T", "2026-12-19T22:30:00Z", "i", [line("6221000000017", 3)]);  // 00:30 القاهرة يوم 20
+    const rows = computeStock([item], [old, today], [], FROM);
+    expect(rows[0].received.toString()).toBe("3");
+    expect(computeStock([item], [old, today], [])[0].received.toString()).toBe("13");
+  });
+
+  it("المرتجع بيتخصم بس بقد اللي دخل من اليوم، والمرتجع القديم ما بيتحسبش", () => {
+    const today = doc("T", "2026-12-20T08:00:00Z", "i", [line("6221000000017", 3)]);
+    const bigReturn = doc("C", "2026-12-20T09:00:00Z", "c", [line("6221000000017", 5), line("6221000000099", 2)]);
+    const oldReturn = doc("C0", "2026-12-18T09:00:00Z", "c", [line("6221000000017", 1)]);
+    const rows = computeStock([item], [today, bigReturn, oldReturn], [], FROM);
+    // 3 دخلوا و5 اترجعوا: المخزون صفر (مش سالب)، وصنف اترجع من غير ما يدخل ما بيظهرش
+    expect(rows).toEqual([]);
+    const partial = doc("C2", "2026-12-20T09:00:00Z", "c", [line("6221000000017", 1)]);
+    expect(computeStock([item], [today, partial], [], FROM)[0].received.toString()).toBe("2");
+  });
+
+  it("إيصالات البيع قبل اليوم ما بتتخصمش", () => {
+    const today = doc("T", "2026-12-20T08:00:00Z", "i", [line("6221000000017", 5)]);
+    const r = (utc: string, q: number) => ({ dateTimeIssuedUtc: utc, documentJson: `{"itemData":[{"itemType":"GS1","itemCode":"6221000000017","quantity":${q}}]}` });
+    const rows = computeStock([item], [today], [r("2026-12-19T10:00:00Z", 4), r("2026-12-20T10:00:00Z", 1)], FROM);
+    expect(rows[0].sold.toString()).toBe("1");
+    expect(rows[0].remaining.toString()).toBe("4");
+  });
+});

@@ -184,10 +184,11 @@ export function applyApprovals(items: CatalogItem[], pending: Record<string, str
     if (st !== "approved") continue;
     done[itemId] = code;
     const it = items.find(i => i.id === itemId);
-    if (!it || items.some(i => i.id !== itemId && i.itemType === "EGS" && i.itemCode.trim() === code)) continue;
+    if (!it || items.some(i => i.id !== itemId && i.itemCode.trim() === code)) continue;
     const old = it.itemCode.trim() ? `${it.itemType.toUpperCase()}:${it.itemCode.trim()}` : "";
     const codes = [...new Set([...it.supplierCodes.split(",").map(s => s.trim()).filter(Boolean), ...(old ? [old] : [])])];
-    const next = { ...it, itemType: "EGS", itemCode: code, supplierCodes: codes.join(",") };
+    // طلب استخدام باركود (GS1) أو كود EGS جديد
+    const next = { ...it, itemType: /^\d+$/.test(code) ? "GS1" : "EGS", itemCode: code, supplierCodes: codes.filter(k => k !== `GS1:${code}`).join(",") };
     items.splice(items.indexOf(it), 1, next);
     changed.push(next);
   }

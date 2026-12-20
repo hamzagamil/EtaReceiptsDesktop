@@ -2,6 +2,7 @@
 // الإيصال ما بيتصدرش (لا UUID ولا رقم ولا مكان في السلسلة) غير لما كل أصنافه ياخدوا أكواد معتمدة،
 // وساعتها بيتصدر بوقت الإصدار الفعلي: المصلحة بترفض أي إيصال اترفع بعد أكتر من 24 ساعة من وقت إصداره،
 // ووقت الإصدار ما ينفعش يبقى في المستقبل، فوقت البيعة القديم ما ينفعش يتحط فيه.
+import type { CodeState } from "./autocodes";
 import { isOwnCode, type CatalogItem } from "./catalog";
 
 export interface HeldLine { itemId: string; quantity: string; unitPrice: string; discount: string | null }
@@ -42,9 +43,13 @@ export interface HeldCheck {
   missing: string[];
 }
 
-/** حالة أصناف الإيصال: pending و rejected من حالة طلبات الأكواد (رقم الصنف → الكود المطلوب). */
+/**
+ * حالة أصناف الإيصال: pending و rejected من حالة طلبات الأكواد (رقم الصنف → الكود المطلوب).
+ * stateOf (اختياري): حالة كود الصنف بالتفصيل (core/autocodes)؛ من غيرها الكود المسموح = isOwnCode.
+ */
 export function checkHeld(h: Pick<HeldReceipt, "lines" | "names">, items: readonly CatalogItem[], rin: string,
-  pending: Record<string, string>, rejected: Record<string, string>): HeldCheck {
+  pending: Record<string, string>, rejected: Record<string, string>, stateOf?: (it: CatalogItem) => CodeState): HeldCheck {
+  if (stateOf) return checkWith(h, items, stateOf);
   const c: HeldCheck = { ready: false, waiting: [], rejected: [], noRequest: [], missing: [] };
   const seen = new Set<string>();
   h.lines.forEach((l, i) => {
@@ -62,6 +67,25 @@ export function checkHeld(h: Pick<HeldReceipt, "lines" | "names">, items: readon
   return c;
 }
 
+function checkWith(h: Pick<HeldReceipt, "lines" | "names">, items: readonly CatalogItem[], stateOf: (it: CatalogItem) => CodeState): HeldCheck {
+  const c: HeldCheck = { ready: false, waiting: [], rejected: [], noRequest: [], missing: [] };
+  const seen = new Set<string>();
+  h.lines.forEach((l, i) => {
+    if (seen.has(l.itemId)) return;
+    seen.add(l.itemId);
+    const it = items.find(x => x.id === l.itemId);
+    if (!it) { c.missing.push(h.names[i] || l.itemId); return; }
+    const st = stateOf(it);
+    const ref = { itemId: it.id, name: it.name, code: st.code };
+    // request_*: الطلب هيتعمل لوحده (لو الطلب الآلي شغال)، فبيستنى
+    if (st.state === "waiting" || st.state === "request_gs1" || st.state === "request_egs") c.waiting.push(ref);
+    else if (st.state === "rejected") c.rejected.push(ref);
+    else if (st.state === "none") c.noRequest.push(ref);
+  });
+  c.ready = !c.waiting.length && !c.rejected.length && !c.noRequest.length && !c.missing.length;
+  return c;
+}
+
 /** محتاج تدخّل البائع؟ (كود اترفض، صنف من غير طلب، صنف اتمسح) */
 export const needsAction = (c: HeldCheck) => c.rejected.length + c.noRequest.length + c.missing.length > 0;
 
@@ -74,6 +98,6 @@ export function heldNote(c: HeldCheck): string {
     parts.push(`${c.noRequest.map(r => `«${r.name}»`).join("، ")} مالوش كود معتمد ولا طلب كود: اطلبله كود أو اربطه بكود معتمد، ودوس «جرّب تاني»`);
   if (c.missing.length) parts.push(`صنف اتمسح من الأصناف: ${c.missing.join("، ")}. الغي الإيصال ده واعمله من جديد`);
   if (!parts.length && c.waiting.length)
-    parts.push(`مستني موافقة المصلحة على ${c.waiting.map(r => `«${r.name}» (${r.code})`).join("، ")}`);
+    parts.push(`مستني موافقة المصلحة على كود ${c.waiting.map(r => `«${r.name}»${r.code ? ` (${r.code})` : ""}`).join("، ")}`);
   return parts.join(". ");
 }

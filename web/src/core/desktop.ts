@@ -46,6 +46,8 @@ export function desktopSettings(text: string): AppSettings {
     firstPreviousUuid: str(o, "FirstPreviousUuid"), chainPreviousUuid: bool(o, "ChainPreviousUuid", d.chainPreviousUuid),
     codeSyncEveryDays: int(o, "CodeSyncEveryDays", d.codeSyncEveryDays), lastCodeSyncUtc: str(o, "LastCodeSyncUtc"),
     lastReceivedSyncUtc: str(o, "LastReceivedSyncUtc"), portalUrl: str(o, "PortalUrl") || d.portalUrl,
+    // مش موجودين في الديسكتوب
+    stockStartDate: d.stockStartDate, autoSubmit: d.autoSubmit, autoRequestCodes: d.autoRequestCodes, defaultGpc: d.defaultGpc,
   };
 }
 

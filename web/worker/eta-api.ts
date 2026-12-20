@@ -80,7 +80,8 @@ export async function etaPost(env: EtaEnv, path: string, body: unknown): Promise
   return etaSend(env, "POST", path, body);
 }
 
-async function etaSend(env: EtaEnv, method: "GET" | "POST", path: string, json?: unknown): Promise<{ status: number; body: string }> {
+/** طلب بأي method (PUT لطلب استخدام كود). */
+export async function etaSend(env: EtaEnv, method: "GET" | "POST" | "PUT", path: string, json?: unknown): Promise<{ status: number; body: string }> {
   let token = await etaToken(env);
   for (let attempt = 0; ; attempt++) {
     const headers: Record<string, string> = { authorization: `Bearer ${token}`, accept: "application/json", "accept-language": "ar" };
@@ -93,7 +94,7 @@ async function etaSend(env: EtaEnv, method: "GET" | "POST", path: string, json?:
       await new Promise(res => setTimeout(res, wait * 1000));
       continue;
     }
-    return { status: r.status, body: r.ok || method === "POST" ? await r.text() : (await r.text()).slice(0, 500) };
+    return { status: r.status, body: r.ok || method !== "GET" ? await r.text() : (await r.text()).slice(0, 500) };
   }
 }
 

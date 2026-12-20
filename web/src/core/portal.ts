@@ -339,21 +339,48 @@ export function unlinkSupplierCode(item: CatalogItem, key: string, invoices: rea
 export interface StockRow { item: CatalogItem | null; key: string; name: string; received: Decimal; sold: Decimal; remaining: Decimal; }
 
 /** المخزون: المستلم (Valid، والمرتجعات بالسالب) ناقص المباع في الإيصالات اللي اتصدرت. */
-export function computeStock(items: readonly CatalogItem[], invoices: readonly ReceivedInvoice[], receipts: readonly Pick<ReceiptRecord, "documentJson">[]): StockRow[] {
-  const received = new Map<string, Decimal>();
+/** تاريخ اليوم بتوقيت القاهرة (YYYY-MM-DD) لوقت UTC. */
+export function cairoDate(utc: string | Date): string {
+  const d = typeof utc === "string" ? new Date(utc) : utc;
+  if (Number.isNaN(d.getTime())) return "";
+  return new Intl.DateTimeFormat("en-CA", { timeZone: "Africa/Cairo", year: "numeric", month: "2-digit", day: "2-digit" }).format(d);
+}
+
+/**
+ * المخزون: المستلم ناقص المرتجع ناقص المباع.
+ * from (YYYY-MM-DD بتوقيت القاهرة): فواتير الشراء والمرتجعات والإيصالات اللي قبله ما بتتحسبش.
+ * المرتجع (إشعار دائن) بيقلل المخزون بس بقد اللي دخل فعلاً من from، وعمره ما ينزله تحت كده.
+ * الإشعار المدين ما بيغيرش الكمية.
+ */
+export function computeStock(items: readonly CatalogItem[], invoices: readonly ReceivedInvoice[],
+  receipts: readonly (Pick<ReceiptRecord, "documentJson"> & { dateTimeIssuedUtc?: string })[], from = ""): StockRow[] {
+  const inside = (utc: string) => !from || (cairoDate(utc) || "9999") >= from;
+  const bought = new Map<string, Decimal>();
+  const returned = new Map<string, Decimal>();
   const names = new Map<string, string>();
-  for (const inv of invoices.filter(i => isValidDoc(i) && i.hasLines)) {
+  for (const inv of invoices.filter(i => isValidDoc(i) && i.hasLines && inside(i.dateTimeIssued))) {
+    const sign = quantitySign(inv);
+    if (sign === 0) continue;
+    const into = sign > 0 ? bought : returned;
     for (const l of inv.lines.filter(isGoods)) {
       const k = lineKey(l);
-      received.set(k, (received.get(k) ?? ZERO).plus(D(l.quantity).times(quantitySign(inv))));
+      into.set(k, (into.get(k) ?? ZERO).plus(D(l.quantity)));
       if (!names.has(k)) names.set(k, l.description);
     }
+  }
+  const received = new Map<string, Decimal>();
+  for (const k of new Set([...bought.keys(), ...returned.keys()])) {
+    const b = bought.get(k) ?? ZERO, r = returned.get(k) ?? ZERO;
+    received.set(k, b.minus(Decimal.min(r, b)));
   }
   const sold = new Map<string, Decimal>();
   for (const r of receipts) {
     if (!r.documentJson) continue;
     let doc: JValue;
     try { doc = parseJson(r.documentJson); } catch { continue; }
+    const header = doc instanceof JObj ? doc.getCi("header") : undefined;
+    const issued = r.dateTimeIssuedUtc ?? (header instanceof JObj ? firstStr(header, "dateTimeIssued") : "");
+    if (issued && !inside(issued)) continue;
     const data = doc instanceof JObj ? doc.getCi("itemData") : undefined;
     for (const l of (data instanceof JArr ? data.items : []).filter((x): x is JObj => x instanceof JObj)) {
       const k = stockKey(firstStr(l, "itemType"), firstStr(l, "itemCode"));
@@ -371,7 +398,7 @@ export function computeStock(items: readonly CatalogItem[], invoices: readonly R
     if (!rec.isZero() || !s.isZero()) rows.push({ item, key: keys[0], name: item.name, received: rec, sold: s, remaining: rec.minus(s) });
   }
   for (const [k, q] of received) {
-    if (used.has(k)) continue;
+    if (used.has(k) || q.isZero()) continue;
     const s = sold.get(k) ?? ZERO;
     rows.push({ item: null, key: k, name: names.get(k) ?? k, received: q, sold: s, remaining: q.minus(s) });
   }

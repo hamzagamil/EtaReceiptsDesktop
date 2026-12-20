@@ -31,8 +31,9 @@ export function EgsRequest({ item, items, rin, onClose, onSent }: {
     api.codeRequests().then(s => {
       setState(s);
       takeNumber(s);
-      // أول كود GPC استخدمته قبل كده (المصلحة قبلته) كاقتراح
-      if (s.parents[0]) setF(x => (x.parentCode ? x : { ...x, parentCode: s.parents[0].code }));
+      // كود GPC من الإعدادات (الأدوية)، وإلا أول كود استخدمته قبل كده كاقتراح. البحث لسه موجود لأي نوع تاني.
+      const gpc = s.defaultGpc?.trim() || s.parents[0]?.code;
+      if (gpc) setF(x => (x.parentCode ? x : { ...x, parentCode: gpc }));
     }).catch(() => {});
   }, []);
 
