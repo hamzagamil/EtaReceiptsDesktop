@@ -1,7 +1,7 @@
 name: Build Windows app
 
+# بيشتغل بإيدك بس: Actions ← Build Windows app ← Run workflow (مش مع كل commit)
 on:
-  push:
   workflow_dispatch:
 
 jobs:
