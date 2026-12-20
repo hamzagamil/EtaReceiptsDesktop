@@ -104,3 +104,45 @@ export function pingReply(body: unknown, ownRin: string): { rin: string } | null
   if (ownRin.trim() && ownRin.trim() !== rin) return null;
   return { rin };
 }
+
+// ---------- Worker الإشعارات (callback/index.ts) ----------
+// Worker صغير لوحده على عنوان workers.dev بتاعه، مش ورا Access: بيتأكد من المفتاح، وبيبعت للـWorker الأساسي
+// من جوه Cloudflare (service binding / RPC)، فالـWorker الأساسي ما عندوش أي عنوان مفتوح.
+
+export type CallbackKind = "receipts" | "documents" | "documentpackages";
+export interface CallbackReply { status: 200 | 400; body: Record<string, unknown> }
+
+/** اللي الـWorker الأساسي بيعرضه للـWorker ده بس (worker/callback.ts: EtaNotifications). */
+export interface NotificationsTarget {
+  ping(body: unknown): Promise<CallbackReply>;
+  notify(kind: CallbackKind, body: unknown): Promise<CallbackReply>;
+}
+
+const PATHS: Record<string, CallbackKind> = {
+  "/notifications/receipts": "receipts",
+  "/notifications/documents": "documents",
+  "/notifications/documentpackages": "documentpackages",
+};
+const MAX_BODY = 5_000_000;
+
+const reply = (status: number, body: unknown) => new Response(JSON.stringify(body), { status, headers: { "content-type": "application/json" } });
+
+/**
+ * PUT /ping و PUT /notifications/… بس، بالمفتاح. المصلحة بتعيد لو الرد مش 200،
+ * فأي غلط عندنا (الـWorker الأساسي مش متاح مثلاً) بيرجع 5xx.
+ */
+export async function handleCallback(req: Request, key: string | undefined, main: NotificationsTarget): Promise<Response> {
+  const path = new URL(req.url).pathname.replace(/\/+$/, "") || "/";
+  const kind = PATHS[path];
+  if (path !== "/ping" && !kind) return reply(404, { error: "not found" });
+  if (req.method !== "PUT") return reply(405, { error: "method not allowed" });
+  const expected = key?.trim() ?? "";
+  if (!expected) return reply(503, { error: "callback key is not configured" });
+  const given = apiKeyOf(req.headers.get("authorization"));
+  if (given === null || !(await sameKey(given, expected))) return reply(401, { error: "unauthorized" });
+  if (Number(req.headers.get("content-length") ?? 0) > MAX_BODY) return reply(413, { error: "too large" });
+  let body: unknown;
+  try { body = JSON.parse(await req.text()); } catch { return reply(400, { error: "invalid json" }); }
+  const r = kind ? await main.notify(kind, body) : await main.ping(body);
+  return reply(r.status, r.body);
+}

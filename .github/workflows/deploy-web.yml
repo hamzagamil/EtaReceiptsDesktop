@@ -1,11 +1,13 @@
 name: Deploy web app
 
-# كل push على main فيه تغيير في web/: اختبارات، typecheck، build، وبعدين نشر على Cloudflare لو كله عدّى.
+# كل push على main فيه تغيير في web/: اختبارات، typecheck، build، وبعدين نشر على Cloudflare لو كله عدّى:
+# الأول التطبيق (eta-receipts)، وبعده Worker إشعارات المصلحة (eta-callback) اللي بيكلمه.
 # ممكن تشغّله بإيدك كمان: Actions ← Deploy web app ← Run workflow.
 # محتاج repo secrets (Settings ← Secrets and variables ← Actions)، ومفيش أي مفتاح في الكود:
 #   CLOUDFLARE_API_TOKEN   توكن Cloudflare بأقل صلاحيات (Workers Scripts و D1 على حسابك بس)
 #   CLOUDFLARE_ACCOUNT_ID  رقم حساب Cloudflare
-# أسرار المصلحة و Access (ETA_*، ACCESS_*) فاضلة Worker secrets على Cloudflare، والنشر ما بيلمسهاش.
+# أسرار المصلحة و Access (ETA_*، ACCESS_*) ومفتاح الإشعارات (ETA_CALLBACK_KEY على eta-callback) فاضلة
+# Worker secrets على Cloudflare، والنشر ما بيلمسهاش.
 on:
   push:
     branches: [main]
@@ -48,6 +50,9 @@ jobs:
       - name: Build
         run: npm run build
 
+      - name: Build notifications Worker
+        run: npm run build:callback
+
       - name: Check secrets
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
@@ -59,6 +64,14 @@ jobs:
           fi
 
       - name: Deploy
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+        run: npx cf deploy --prebuilt
+
+      # بعد التطبيق، عشان EtaNotifications يكون موجود قبل ما Worker الإشعارات يتربط بيه
+      - name: Deploy notifications Worker
+        working-directory: web/callback
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}

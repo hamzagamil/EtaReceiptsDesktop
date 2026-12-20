@@ -21,6 +21,12 @@ const FIELDS: Field[] = [
 
 const KIND: Record<string, string> = { receipts: "إيصالات", documents: "فواتير", documentpackages: "حزمة مستندات" };
 
+/** عنوان Worker الإشعارات: نفس عنوان التطبيق بس eta-callback بدل eta-receipts (callback/cloudflare.config.ts). */
+function callbackUrl(): string {
+  const h = window.location.host;
+  return h.startsWith("eta-receipts.") ? `https://eta-callback.${h.slice("eta-receipts.".length)}` : "https://eta-callback.<حسابك>.workers.dev";
+}
+
 /** عنوان إشعارات المصلحة اللي بيتكتب في البوابة، وهل وصل حاجة. */
 function EtaCallback() {
   const [n, setN] = useState<EtaNotifications | null>(null);
@@ -29,12 +35,12 @@ function EtaCallback() {
   return (
     <div className="card">
       <h2>إشعارات المصلحة</h2>
-      <p className="note">المصلحة بتبعت هنا أول ما حالة إيصال أو فاتورة مستلمة تتغير، بدل ما تستنى المتابعة كل 10 دقايق (اللي فاضلة شغالة برضه).
-        في بوابة المصلحة (إعدادات الـERP) اكتب العنوان ده في Callback URL، ونفس المفتاح اللي حاطه على الـWorker باسم ETA_CALLBACK_KEY في API Key.</p>
+      <p className="note">المصلحة بتبعت أول ما حالة إيصال أو فاتورة مستلمة تتغير، بدل ما تستنى المتابعة كل 10 دقايق (اللي فاضلة شغالة برضه).
+        في بوابة المصلحة (إعدادات الـERP) اكتب العنوان ده في Callback URL، ونفس المفتاح اللي حاطه على Worker اسمه eta-callback
+        (Settings ← Variables and Secrets، باسم ETA_CALLBACK_KEY) في API Key.</p>
+      <label>Callback URL<input className="ltr" readOnly value={callbackUrl()} onFocus={e => e.target.select()} /></label>
       {err && <span className="warn">{err}</span>}
       {n && <>
-        <label>Callback URL<input className="ltr" readOnly value={n.url} onFocus={e => e.target.select()} /></label>
-        <p className={n.keySet ? "ok" : "warn"}>{n.keySet ? "المفتاح متظبط على الـWorker." : "المفتاح لسه مش متظبط على الـWorker، فالمصلحة هتترفض لحد ما تحطه."}</p>
         {n.last.length === 0 ? <p className="note">لسه ما وصلش ولا إشعار.</p> : (
           <ul className="note">{n.last.map((l, i) => (
             <li key={i}>{new Date(l.receivedAt).toLocaleString("ar-EG")}: {KIND[l.kind] ?? l.kind} ({l.count})

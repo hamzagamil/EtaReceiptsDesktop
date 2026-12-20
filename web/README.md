@@ -68,14 +68,16 @@ Access نفسه بيوقف أي طلب قبل ما يوصل للـWorker، وا�
 النشر من الجهاز لسه شغال: `npm run deploy` (الـsecrets بتفضل زي ما هي في الحالتين).
 
 ### إشعارات المصلحة (Callback URL)
-المصلحة بتنادي `https://eta-receipts.hamzagamil.workers.dev/api/eta/callback` (وبتزود عليه `/ping` و`/notifications/receipts`
-و`/notifications/documents`) أول ما حالة إيصال أو فاتورة مستلمة تتغير (`worker/callback.ts`). المتابعة كل 10 دقايق فاضلة برضه.
-- الحماية بالمفتاح اللي بيتكتب في البوابة (API Key)، وعلى الـWorker كـsecret اسمه `ETA_CALLBACK_KEY`. من غيره كل النداءات بترجع 503.
-  حطه من غير ما يتكتب في الأمر نفسه: `npx wrangler secret put ETA_CALLBACK_KEY --name eta-receipts` (بيسألك عن القيمة).
-- العنوان ده بس مش ورا Access جوه الـWorker (`isCallbackPath` في `worker/index.ts`). في Cloudflare Zero Trust لازم application
-  من نوع self-hosted على `eta-receipts.hamzagamil.workers.dev/api/eta/callback` بسياسة Bypass (Everyone)، لأن الأضيق بيغلب.
+المصلحة بتنادي Worker صغير لوحده اسمه `eta-callback` (`callback/`) على `https://eta-callback.hamzagamil.workers.dev`
+(وبتزود عليه `/ping` و`/notifications/receipts` و`/notifications/documents`) أول ما حالة إيصال أو فاتورة مستلمة تتغير.
+المتابعة كل 10 دقايق فاضلة برضه.
+- `eta-callback` مش ورا Access، والحماية بالمفتاح اللي بيتكتب في البوابة (API Key)، وعليه كـsecret اسمه `ETA_CALLBACK_KEY`
+  (من اللوحة: Workers & Pages ← eta-callback ← Settings ← Variables and Secrets). من غيره كل النداءات بترجع 503.
+- بعد المفتاح بيكلم التطبيق بالـRPC من جوه Cloudflare (`EtaNotifications` في `worker/callback.ts`)، فالتطبيق نفسه فاضل كله ورا Access
+  ومفيش فيه أي عنوان مفتوح. ما ينفعش نستثني path من Access هنا، لأن Access متربط بالـWorker كله.
 - نفس الإشعار ممكن ييجي أكتر من مرة: `deliveryId` بيتسجل في `eta_deliveries` والمكرر بيترد عليه 200 وبس.
 - الفواتير المستلمة الجديدة الـValid بتتجاب بسطورها وتدخل الأصناف والمخزون لوحدها (`eta_new_docs`، والباقي في الشغل الدوري).
+- النشر: مع GitHub Actions بعد التطبيق، أو بإيدك `npm run deploy` وبعدين `npm run deploy:callback`.
 
 حساب الـERP بتاع المصلحة (مرة واحدة، من الترمينال في فولدر web، والقيمة بتتكتب في الترمينال بس):
 ```

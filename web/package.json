@@ -9,7 +9,9 @@
     "preview": "node scripts/fixcase.mjs vite preview",
     "test": "node scripts/fixcase.mjs vitest run",
     "typecheck": "cf workers types && tsc --noEmit -p tsconfig.json && tsc --noEmit -p tsconfig.worker.json",
-    "deploy": "npm run build && cf deploy --prebuilt"
+    "deploy": "npm run build && cf deploy --prebuilt",
+    "build:callback": "node scripts/fixcase.mjs \"vite build --config vite.callback.config.ts\"",
+    "deploy:callback": "npm run build:callback && cd callback && cf deploy --prebuilt"
   },
   "dependencies": {
     "@gutenye/ocr-models": "1.4.2",

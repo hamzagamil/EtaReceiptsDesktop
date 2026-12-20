@@ -1,65 +1,49 @@
-// العنوان اللي المصلحة بتبعت عليه الإشعارات (src/core/callback.ts فيه الشكل والقواعد).
-// ده الجزء الوحيد في الـAPI اللي مش ورا Cloudflare Access، لأن اللي بينادي هو المصلحة نفسها.
-// الحماية هنا بالمفتاح (Worker secret اسمه ETA_CALLBACK_KEY) اللي بيتكتب كمان في بوابة المصلحة.
-// المتابعة كل 10 دقايق فاضلة زي ما هي، فلو إشعار ما وصلش الحالة بتتحدث برضه.
-import { Hono } from "hono";
-import { apiKeyOf, documentStatusOf, parseNotification, pingReply, receiptStatusOf, receiptStatusWins, sameKey, type Notification } from "../src/core/callback";
+// اللي بيحصل لما إشعار من المصلحة يوصل (src/core/callback.ts فيه الشكل والقواعد).
+// المصلحة بتنادي Worker تاني صغير (callback/index.ts، اسمه eta-callback) على عنوانه، وهو اللي بيتأكد من المفتاح،
+// وبعدين بينادي EtaNotifications هنا بالـRPC من جوه Cloudflare. الـRPC ما لوش عنوان على النت، فالـWorker ده
+// كله فاضل ورا Cloudflare Access. المتابعة كل 10 دقايق فاضلة زي ما هي، فلو إشعار ما وصلش الحالة بتتحدث برضه.
+import { WorkerEntrypoint } from "cloudflare:workers";
+import { documentStatusOf, parseNotification, pingReply, receiptStatusOf, receiptStatusWins, type CallbackKind, type CallbackReply, type Notification, type NotificationsTarget } from "../src/core/callback";
 import { fillFromDocument, type ReceivedInvoice } from "../src/core/portal";
 import { etaConfigured, etaGet } from "./eta-api";
+import { checkSubmissions } from "./check";
 import { batchAll, ensureSchema, getReceivedByIds, getSettings, saveReceivedStmt } from "./db";
 import { mergeCatalog } from "./sync";
 
-export type CallbackEnv = Env & { ETA_CALLBACK_KEY?: string };
-type Deps = { checkSubmissions: (env: Env, submissions: string[]) => Promise<unknown> };
-
-/** المفتاح متظبط؟ (من غير ما نكشفه) */
-export const callbackKeySet = (env: Env) => !!(env as CallbackEnv).ETA_CALLBACK_KEY?.trim();
-
 const IN = (n: number) => Array.from({ length: n }, () => "?").join(",");
 
-export function callbackRoutes(deps: Deps) {
-  const r = new Hono<{ Bindings: Env }>();
+/** بينادوه Worker الإشعارات بس (service binding باسم الـexport ده). */
+export class EtaNotifications extends WorkerEntrypoint<Env> implements NotificationsTarget {
+  async ping(body: unknown): Promise<CallbackReply> {
+    await ensureSchema(this.env.DB);
+    const r = pingReply(body, (await getSettings(this.env.DB)).rin);
+    return r ? { status: 200, body: r } : { status: 400, body: { error: "rin does not match this ERP" } };
+  }
 
-  // كل نداء لازم يكون بالمفتاح. من غير مفتاح متظبط على الـWorker: الكل مقفول (503، والمصلحة بتعيد بعدين).
-  r.use(async (c, next) => {
-    const expected = (c.env as CallbackEnv).ETA_CALLBACK_KEY?.trim() ?? "";
-    if (!expected) return c.json({ error: "callback key is not configured" }, 503);
-    const given = apiKeyOf(c.req.header("authorization"));
-    if (given === null || !(await sameKey(given, expected))) return c.json({ error: "unauthorized" }, 401);
-    await ensureSchema(c.env.DB);
-    await next();
-  });
+  async notify(kind: CallbackKind, body: unknown): Promise<CallbackReply> {
+    return deliver(this.env, kind, body, p => this.ctx.waitUntil(p));
+  }
+}
 
-  r.put("/ping", async c => {
-    const body = await c.req.json().catch(() => null);
-    const reply = pingReply(body, (await getSettings(c.env.DB)).rin);
-    if (!reply) return c.json({ error: "rin does not match this ERP" }, 400);
-    return c.json(reply);
-  });
-
-  const receive = (kind: "receipts" | "documents" | "documentpackages") => async (c: import("hono").Context<{ Bindings: Env }>) => {
-    let n: Notification;
-    try { n = parseNotification(await c.req.json()); }
-    catch (e) { return c.json({ error: (e as Error).message }, 400); }
-    const db = c.env.DB;
-    // نفس الإشعار ممكن ييجي أكتر من مرة: اللي اتعالج قبل كده بنرد عليه 200 وبس
-    const seen = await db.prepare(`SELECT 1 FROM eta_deliveries WHERE delivery_id = ?`).bind(n.deliveryId).first();
-    if (seen) return c.json({ ok: true, duplicate: true });
-    let result: Record<string, number> = {};
-    if (kind === "receipts") result = await onReceipts(c.env, n, deps, f => c.executionCtx.waitUntil(f));
-    else if (kind === "documents") result = await onDocuments(c.env, n, f => c.executionCtx.waitUntil(f));
-    await db.prepare(`INSERT INTO eta_deliveries (delivery_id, kind, count, received_at, result) VALUES (?, ?, ?, ?, ?) ON CONFLICT(delivery_id) DO NOTHING`)
-      .bind(n.deliveryId, kind, n.messages.length, new Date().toISOString(), JSON.stringify(result)).run();
-    return c.json({ ok: true });
-  };
-  r.put("/notifications/receipts", receive("receipts"));
-  r.put("/notifications/documents", receive("documents"));
-  r.put("/notifications/documentpackages", receive("documentpackages"));
-  return r;
+/** إشعار واحد: مرة واحدة بس لكل deliveryId (المكرر بيترد عليه 200 من غير ما يتعالج تاني). */
+export async function deliver(env: Env, kind: CallbackKind, body: unknown, later: (p: Promise<unknown>) => void): Promise<CallbackReply> {
+  let n: Notification;
+  try { n = parseNotification(body); }
+  catch (e) { return { status: 400, body: { error: (e as Error).message } }; }
+  const db = env.DB;
+  await ensureSchema(db);
+  const seen = await db.prepare(`SELECT 1 FROM eta_deliveries WHERE delivery_id = ?`).bind(n.deliveryId).first();
+  if (seen) return { status: 200, body: { ok: true, duplicate: true } };
+  let result: Record<string, number> = {};
+  if (kind === "receipts") result = await onReceipts(env, n, later);
+  else if (kind === "documents") result = await onDocuments(env, n, later);
+  await db.prepare(`INSERT INTO eta_deliveries (delivery_id, kind, count, received_at, result) VALUES (?, ?, ?, ?, ?) ON CONFLICT(delivery_id) DO NOTHING`)
+    .bind(n.deliveryId, kind, n.messages.length, new Date().toISOString(), JSON.stringify(result)).run();
+  return { status: 200, body: { ok: true } };
 }
 
 /** إيصالاتنا بس (اللي في جدول receipts). Invalid بيجيب أسباب الرفض من المصلحة في الخلفية. */
-async function onReceipts(env: Env, n: Notification, deps: Deps, later: (p: Promise<unknown>) => void): Promise<Record<string, number>> {
+async function onReceipts(env: Env, n: Notification, later: (p: Promise<unknown>) => void): Promise<Record<string, number>> {
   const db = env.DB;
   const msgs = n.messages.filter(m => m.uuid && receiptStatusOf(m));
   const out = { updated: 0, ignored: n.messages.length - msgs.length, unknown: 0 };
@@ -92,7 +76,7 @@ async function onReceipts(env: Env, n: Notification, deps: Deps, later: (p: Prom
     out.updated++;
   }
   await batchAll(db, stmts);
-  if (invalidSubs.size) later(deps.checkSubmissions(env, [...invalidSubs]).catch(e => console.error("callback check", e)));
+  if (invalidSubs.size) later(checkSubmissions(env, [...invalidSubs]).catch(e => console.error("callback check", e)));
   return out;
 }
 
@@ -178,7 +162,6 @@ export async function callbackInfo(env: Env) {
     .all<{ delivery_id: string; kind: string; count: number; received_at: string; result: string }>();
   const pending = (await db.prepare(`SELECT COUNT(*) AS n FROM eta_new_docs WHERE tries < 5`).first<{ n: number }>())?.n ?? 0;
   return {
-    keySet: callbackKeySet(env),
     pendingDocs: pending,
     last: results.map(r => ({ kind: r.kind, count: r.count, receivedAt: r.received_at, result: JSON.parse(r.result || "{}") as Record<string, number> })),
   };

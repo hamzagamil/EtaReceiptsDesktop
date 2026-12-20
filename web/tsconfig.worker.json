@@ -14,6 +14,7 @@
   },
   "include": [
     "worker",
+    "callback/index.ts",
     "src/core",
     ".cloudflare/types/index.d.ts",
     "test/eta-api.test.ts"

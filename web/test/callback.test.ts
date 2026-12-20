@@ -64,3 +64,36 @@ describe("ping", () => {
     expect(pingReply({}, "")).toBeNull();
   });
 });
+
+import { handleCallback, type CallbackKind, type NotificationsTarget } from "../src/core/callback";
+
+describe("callback worker", () => {
+  const calls: string[] = [];
+  const main: NotificationsTarget = {
+    async ping(b) { calls.push("ping"); return { status: 200, body: b as Record<string, unknown> }; },
+    async notify(kind: CallbackKind) { calls.push(kind); return { status: 200, body: { ok: true } }; },
+  };
+  const req = (path: string, init: RequestInit = {}) => new Request(`https://eta-callback.example.workers.dev${path}`, { method: "PUT", ...init });
+  const auth = { authorization: "ApiKey k-1", "content-type": "application/json" };
+
+  it("forwards only authenticated PUTs on ETA's paths", async () => {
+    let r = await handleCallback(req("/ping", { headers: auth, body: '{"rin":"123456789"}' }), "k-1", main);
+    expect(r.status).toBe(200);
+    expect(await r.json()).toEqual({ rin: "123456789" });
+    r = await handleCallback(req("/notifications/receipts", { headers: auth, body: '{"deliveryId":"d"}' }), "k-1", main);
+    expect(r.status).toBe(200);
+    r = await handleCallback(req("/notifications/documents/", { headers: auth, body: "{}" }), "k-1", main);
+    expect(r.status).toBe(200);
+    expect(calls).toEqual(["ping", "receipts", "documents"]);
+  });
+  it("refuses everything else before calling the main Worker", async () => {
+    calls.length = 0;
+    expect((await handleCallback(req("/ping", { headers: { authorization: "ApiKey nope" }, body: "{}" }), "k-1", main)).status).toBe(401);
+    expect((await handleCallback(req("/ping", { body: "{}" }), "k-1", main)).status).toBe(401);
+    expect((await handleCallback(req("/ping", { headers: auth, body: "{}" }), "", main)).status).toBe(503);
+    expect((await handleCallback(req("/ping", { headers: auth, body: "not json" }), "k-1", main)).status).toBe(400);
+    expect((await handleCallback(req("/api/receipts", { headers: auth, body: "{}" }), "k-1", main)).status).toBe(404);
+    expect((await handleCallback(new Request("https://x.dev/ping", { headers: auth }), "k-1", main)).status).toBe(405);
+    expect(calls).toEqual([]);
+  });
+});

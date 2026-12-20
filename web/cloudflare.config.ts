@@ -1,4 +1,4 @@
-import { bindings, defineConfig, triggers } from "cf/config";
+import { bindings, defineConfig, exports, triggers } from "cf/config";
 
 export default defineConfig(ctx => ({
 	worker: {
@@ -13,6 +13,8 @@ export default defineConfig(ctx => ({
 		assets: { notFoundHandling: "single-page-application" },
 		// كل 10 دقايق: الإيصالات المستنية أكواد، طلبات الأكواد الآلية، الإرسال الآلي للمصلحة، ومتابعة الحالة (worker/index.ts: periodic)
 		triggers: [triggers.scheduled({ schedule: "*/10 * * * *" })],
+		// RPC لـWorker الإشعارات (callback/، اسمه eta-callback) بس؛ ما لوش عنوان على النت (worker/callback.ts)
+		exports: { EtaNotifications: exports.worker() },
 		env: {
 			// الإعدادات والأصناف والإيصالات. الجداول بتتعمل لوحدها أول مرة (worker/db.ts).
 			DB: bindings.d1({ name: "eta-receipts" }),

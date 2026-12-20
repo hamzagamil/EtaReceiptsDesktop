@@ -47,8 +47,6 @@ async function call<T>(method: string, path: string, body?: unknown): Promise<T>
 }
 
 export interface EtaNotifications {
-  url: string;
-  keySet: boolean;
   pendingDocs: number;
   last: { kind: string; count: number; receivedAt: string; result: Record<string, number> }[];
 }
