@@ -33,6 +33,7 @@ function App() {
   const [sold, setSold] = useState<Record<string, string>>({});
   const [remaining, setRemaining] = useState<Record<string, string>>({});
   const [problems, setProblems] = useState<string[] | null>(null);
+  const [rin, setRin] = useState("");
   const [version, setVersion] = useState(0);
   const [err, setErr] = useState("");
 
@@ -43,6 +44,7 @@ function App() {
     try {
       const r = await api.settings();
       setProblems(r.problems);
+      setRin(r.settings.rin);
       return r.problems;
     } catch (e) { setErr((e as Error).message); return null; }
   }, []);
@@ -73,7 +75,7 @@ function App() {
         {err && <p className="box-warn">{err}</p>}
         {tab === "settings" && <SettingsPage onSaved={() => { void loadSettings(); changed(); }} />}
         {tab === "items" && <ItemsPage items={items} sold={sold} remaining={remaining} reload={loadItems} />}
-        {tab === "new" && <NewReceiptPage items={items} settingsProblems={problems ?? []} onIssued={changed} />}
+        {tab === "new" && <NewReceiptPage items={items} rin={rin} settingsProblems={problems ?? []} onIssued={changed} onItemsChanged={loadItems} />}
         {tab === "receipts" && <ReceiptsPage version={version} />}
         {tab === "zips" && <ZipsPage version={version} onChanged={changed} />}
         {tab === "purchases" && <PurchasesPage onItemsChanged={changed} />}

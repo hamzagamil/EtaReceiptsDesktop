@@ -3,7 +3,7 @@
 import { JArr, JBool, JNum, JObj, JStr, parseJson, firstDec, firstInt, firstStr, type JValue } from "./json";
 import { D, ZERO, strip, Decimal } from "./money";
 import { Defaults, type ReceiptRecord } from "./model";
-import { newItem, supplierCodeList, type CatalogItem } from "./catalog";
+import { isOwnCode, newItem, ownCodeFor, supplierCodeList, type CatalogItem } from "./catalog";
 
 // ===================== أكواد الأصناف =====================
 
@@ -255,7 +255,7 @@ export function findItem(items: readonly CatalogItem[], type: string, code: stri
  * بيضيف/يحدّث الأصناف من سطور الفواتير الـValid. الصنف الجديد بكود المورد من غير سعر بيع ولا ضريبة.
  * الموجود بيتحدث آخر سعر شراء ليه. سعر البيع والضريبة ما بيتغيروش أبداً.
  */
-export function mergeIntoCatalog(items: CatalogItem[], invoices: readonly ReceivedInvoice[]): { added: CatalogItem[]; updated: CatalogItem[] } {
+export function mergeIntoCatalog(items: CatalogItem[], invoices: readonly ReceivedInvoice[], rin = ""): { added: CatalogItem[]; updated: CatalogItem[] } {
   const added: CatalogItem[] = [];
   const updated: CatalogItem[] = [];
   const ordered = invoices.filter(i => isValidDoc(i) && i.hasLines).sort((a, b) => (a.dateTimeIssued < b.dateTimeIssued ? -1 : a.dateTimeIssued > b.dateTimeIssued ? 1 : 0));
@@ -263,11 +263,22 @@ export function mergeIntoCatalog(items: CatalogItem[], invoices: readonly Receiv
     for (const line of inv.lines.filter(isGoods)) {
       const key = lineKey(line);
       let item = findItem(items, line.itemType, line.itemCode);
+      const type = line.itemType === "GS1" || line.itemType === "EGS" ? line.itemType : line.itemCode.startsWith("EG-") ? "EGS" : "GS1";
+      // كود EGS بتاع المورد مش كود البائع: بنربطه بصنف البائع لو اتلاقى (نفس الكود ببادئته، أو الباركود)
+      const own = !item && rin ? ownCodeFor(type, line.itemCode, line.internalCode, rin, items) : null;
+      if (!item && own?.item) {
+        item = own.item;
+        const codes = supplierCodeList(item);
+        if (!codes.includes(key)) item.supplierCodes = [...codes, key].join(",");
+        if (!added.includes(item) && !updated.includes(item)) updated.push(item);
+      }
       if (!item) {
+        // من غير كود معروف للبائع: الصنف بيتسجل من غير كود (البائع يختار كوده المعتمد) وكود المورد في أكواد الموردين
+        const foreign = !!rin && !own && !isOwnCode(type, line.itemCode, rin);
         item = newItem({
           name: line.description || line.itemCode,
-          itemType: line.itemType === "GS1" || line.itemType === "EGS" ? line.itemType : line.itemCode.startsWith("EG-") ? "EGS" : "GS1",
-          itemCode: line.itemCode,
+          itemType: own?.type ?? type,
+          itemCode: foreign ? "" : own?.code ?? line.itemCode,
           internalCode: line.internalCode || line.itemCode,
           unitType: line.unitType || Defaults.unitEach,
           unitPrice: "0", taxes: [], supplierCodes: key,

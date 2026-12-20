@@ -1,5 +1,5 @@
 import { useMemo, useRef, useState } from "react";
-import type { CatalogItem } from "../core/catalog";
+import { isOwnCode, type CatalogItem } from "../core/catalog";
 import { calculate } from "../core/eta";
 import { D, parseNumber, show, strip, ZERO } from "../core/money";
 import { PaymentMethods, type LineInput } from "../core/model";
@@ -9,7 +9,9 @@ interface Draft { key: number; itemId: string; quantity: string; price: string; 
 
 let nextKey = 1;
 
-export function NewReceiptPage({ items, settingsProblems, onIssued }: { items: CatalogItem[]; settingsProblems: string[]; onIssued: () => void }) {
+export function NewReceiptPage({ items, rin, settingsProblems, onIssued, onItemsChanged }: {
+  items: CatalogItem[]; rin: string; settingsProblems: string[]; onIssued: () => void; onItemsChanged: () => Promise<void>;
+}) {
   const [lines, setLines] = useState<Draft[]>([]);
   const [selected, setSelected] = useState<number | null>(null);
   const [q, setQ] = useState("");
@@ -102,6 +104,24 @@ export function NewReceiptPage({ items, settingsProblems, onIssued }: { items: C
 
   const picked = pickId ? byId.get(pickId) : undefined;
 
+  // أصناف في الإيصال من غير كود معتمد باسم البائع (مثلاً جت من فاتورة شراء بكود EGS بتاع المورد)
+  const needCode = useMemo(() => {
+    if (!rin) return [];
+    const ids = [...new Set(lines.map(l => l.itemId))];
+    return ids.map(id => byId.get(id)).filter((it): it is CatalogItem => !!it && !isOwnCode(it.itemType, it.itemCode, rin));
+  }, [lines, byId, rin]);
+
+  const linkTo = async (from: CatalogItem, to: CatalogItem) => {
+    setBusy(true); setErr(""); setMsg("");
+    try {
+      await api.mergeItem(from.id, to.id);
+      setLines(ls => ls.map(l => (l.itemId === from.id ? { ...l, itemId: to.id } : l)));
+      await onItemsChanged();
+      setMsg(`"${from.name}" اتربط بـ"${to.name}" (${to.itemCode}). المرة الجاية فاتورة المورد هتتربط بيه لوحدها.`);
+    } catch (e) { setErr((e as Error).message); }
+    finally { setBusy(false); }
+  };
+
   return (
     <>
       {settingsProblems.length > 0 && <p className="box-warn">كمّل الإعدادات الأول: {settingsProblems.join("، ")}</p>}
@@ -148,11 +168,12 @@ export function NewReceiptPage({ items, settingsProblems, onIssued }: { items: C
             {calc.error && <p className="warn">{calc.error}</p>}
           </div>
           <div className="row">
-            <button className="primary" onClick={issue} disabled={busy || lines.length === 0 || calc.missing > 0 || !!calc.error || settingsProblems.length > 0}>إصدار الإيصال</button>
+            <button className="primary" onClick={issue} disabled={busy || lines.length === 0 || calc.missing > 0 || !!calc.error || settingsProblems.length > 0 || needCode.length > 0}>إصدار الإيصال</button>
             <button onClick={clear} disabled={busy}>فضّي</button>
           </div>
           {msg && <p className="ok">{msg}</p>}
           {err && <p className="warn">{err}</p>}
+          {needCode.map(it => <CodePicker key={it.id} item={it} items={items} rin={rin} busy={busy} onPick={to => void linkTo(it, to)} />)}
         </div>
 
         <div className="card">
@@ -187,5 +208,34 @@ export function NewReceiptPage({ items, settingsProblems, onIssued }: { items: C
         </div>
       </div>
     </>
+  );
+}
+
+/**
+ * صنف من غير كود معتمد باسم البائع: بحث في الأصناف اللي ليها كود معتمد (EGS ببادئته أو GS1)،
+ * واختيار واحد بيدمج الصنف فيه (السعر وأكواد المورد بتتنقل) ويكمّل الإيصال بيه.
+ */
+function CodePicker({ item, items, rin, busy, onPick }: { item: CatalogItem; items: CatalogItem[]; rin: string; busy: boolean; onPick: (to: CatalogItem) => void }) {
+  const first = item.name.split(/\s+/).find(w => w.length >= 3) ?? "";
+  const [q, setQ] = useState(first);
+  const own = useMemo(() => items.filter(i => i.id !== item.id && isOwnCode(i.itemType, i.itemCode, rin)), [items, item.id, rin]);
+  const found = useMemo(() => (q.trim() ? own.filter(i => matches(`${i.name} ${i.itemCode} ${i.internalCode} ${i.voiceAliases}`, q)) : own).slice(0, 8), [own, q]);
+  const code = item.itemCode.trim();
+  return (
+    <div className="box-warn" style={{ marginTop: ".8rem" }}>
+      <b>{item.name}</b>{" "}
+      {code ? <>كوده <span className="ltr">{code}</span> كود EGS بتاع المورد، مش كودك، فالمصلحة هترفضه.</> : <>من غير كود معتمد باسمك.</>}
+      {" "}اختار الصنف بكودك المعتمد (من الأكواد اللي اتجابت من البوابة):
+      <input style={{ width: "100%", marginTop: ".4rem" }} value={q} onChange={e => setQ(e.target.value)} placeholder="دوّر بالاسم أو الكود" />
+      <div className="pick" style={{ maxHeight: 220 }}>
+        {found.map(i => (
+          <div key={i.id} onClick={() => !busy && onPick(i)}>
+            {i.name}
+            <div className="note" style={{ padding: 0, border: 0 }}>{i.itemType} {i.itemCode}{parseNumber(i.unitPrice)?.gt(0) ? ` · ${show(i.unitPrice)} ج` : ""}</div>
+          </div>
+        ))}
+        {found.length === 0 && <div className="note">ما لقيتش. جرّب كلمة تانية، أو اجلب أكوادك من البوابة، أو اكتب كوده في تبويب الأصناف.</div>}
+      </div>
+    </div>
   );
 }

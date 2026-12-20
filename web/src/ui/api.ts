@@ -45,6 +45,8 @@ export const api = {
   createItem: (i: Partial<CatalogItem>) => call<CatalogItem>("POST", "/items", i),
   updateItem: (i: CatalogItem) => call<CatalogItem>("PUT", `/items/${encodeURIComponent(i.id)}`, i),
   deleteItem: (id: string) => call<{ ok: true }>("DELETE", `/items/${encodeURIComponent(id)}`),
+  fixCodes: () => call<{ merged: { from: string; into: string; code: string }[]; changed: { name: string; code: string; type: string }[]; needCode: { id: string; name: string }[] }>("POST", "/items/fix-codes"),
+  mergeItem: (id: string, target: string) => call<CatalogItem>("POST", `/items/${encodeURIComponent(id)}/merge-into/${encodeURIComponent(target)}`),
 
   issue: (body: {
     lines: { itemId: string; quantity: string; unitPrice?: string | null; discount?: string | null }[];

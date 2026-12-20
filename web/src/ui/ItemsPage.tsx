@@ -57,10 +57,23 @@ export function ItemsPage({ items, sold, remaining, reload }: { items: CatalogIt
 
   const set = <K extends keyof Form>(k: K, v: Form[K]) => setF({ ...f, [k]: v });
 
+  const fixCodes = async () => {
+    setBusy(true); setMsg(""); setErr("");
+    try {
+      const r = await api.fixCodes();
+      await reload();
+      setMsg(r.merged.length + r.changed.length + r.needCode.length === 0 ? "كل الأصناف بأكوادك؛ مفيش أكواد موردين."
+        : `اتربط ${r.merged.length} صنف بكودك المعتمد، و${r.changed.length} اتحول للباركود (GS1).` +
+          (r.needCode.length ? ` ${r.needCode.length} صنف لسه محتاج كودك (مكتوب جنبهم «من غير كود»): ${r.needCode.slice(0, 5).map(x => x.name).join("، ")}${r.needCode.length > 5 ? "…" : ""}` : ""));
+    } catch (e) { setErr((e as Error).message); }
+    finally { setBusy(false); }
+  };
+
   return (
     <div className="split">
       <div className="card">
         <input style={{ width: "100%" }} value={q} onChange={e => setQ(e.target.value)} placeholder="دوّر بالاسم أو الكود" />
+        <div className="row"><button onClick={fixCodes} disabled={busy}>اربط أكواد الموردين بأكوادي</button></div>
         <p className="note">{items.length} صنف، منهم {noPrice} من غير سعر.{q.trim() ? ` ${found.length} نتيجة.` : ""}{found.length > 300 ? " ظاهر أول 300." : ""}</p>
         <div className="list">
           <table>
@@ -69,7 +82,7 @@ export function ItemsPage({ items, sold, remaining, reload }: { items: CatalogIt
               {found.slice(0, 300).map(i => (
                 <tr key={i.id} className={"click" + (i.id === f.id ? " sel" : "")} onClick={() => pick(i)}>
                   <td>{i.name}</td>
-                  <td className="ltr note">{i.itemType} {i.itemCode}</td>
+                  <td className="ltr note">{i.itemType} {i.itemCode || <span className="warn">من غير كود</span>}</td>
                   <td className="num">{parseNumber(i.unitPrice)?.gt(0) ? show(i.unitPrice) : <span className="warn">من غير سعر</span>}</td>
                   <td className="note">{i.taxes.length ? i.taxes.map(t => `${t.taxType} ${strip(t.rate)}٪`).join(" + ") : "بدون"}</td>
                   <td className="num">{sold[i.id] ?? ""}</td>

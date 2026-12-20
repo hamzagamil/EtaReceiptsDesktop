@@ -48,7 +48,10 @@ export function itemProblems(i: CatalogItem, sellerRin?: string | null): string[
   if (i.itemType === "EGS" && code) {
     const rin = sellerRin?.trim() ?? "";
     const prefix = rin ? `EG-${rin}-` : "EG-";
-    if (!code.startsWith(prefix) || code.length <= prefix.length || (!rin && !egsPattern.test(code)))
+    const other = code.match(/^EG-(\d+)-/)?.[1];
+    if (rin && other && other !== rin)
+      p.push(`الكود ${code} كود EGS بتاع المورد (مسجل برقم التسجيل ${other})، مش كودك؛ اختار الكود المعتمد بتاعك للصنف ده`);
+    else if (!code.startsWith(prefix) || code.length <= prefix.length || (!rin && !egsPattern.test(code)))
       p.push(`كود EGS لازم يكون بالشكل ${rin ? prefix : "EG-رقم التسجيل-"}كودك`);
   }
   if (i.itemType === "GS1" && code && !/^[0-9]+$/.test(code)) p.push("كود GS1 لازم يكون أرقام بس");
@@ -179,22 +182,115 @@ export function dedupeItems(items: readonly CatalogItem[]): DedupeResult {
       Number(priced(b.it)) - Number(priced(a.it)) || Number(b.it.taxes.length > 0) - Number(a.it.taxes.length > 0) || a.n - b.n);
     const base = order[0].it;
     const others = order.slice(1).map(x => x.it);
-    const merged: CatalogItem = { ...base, taxes: [...base.taxes] };
-    if (!merged.name.trim()) merged.name = others.find(o => o.name.trim())?.name ?? merged.name;
-    if (!merged.internalCode.trim()) merged.internalCode = others.find(o => o.internalCode.trim())?.internalCode ?? merged.internalCode;
-    if (!priced(merged)) {
-      const p = others.find(priced);
-      if (p) { merged.unitPrice = p.unitPrice; if (merged.taxes.length === 0) merged.taxes = [...p.taxes]; }
-    }
-    if (merged.taxes.length === 0) merged.taxes = [...(others.find(o => o.taxes.length > 0)?.taxes ?? [])];
-    merged.voiceAliases = [...new Set(group.flatMap(g => g.voiceAliases.split(/[,،]/).map(x => x.trim()).filter(Boolean)))].join("، ");
-    merged.supplierCodes = [...new Set(group.flatMap(g => listOf(g.supplierCodes)))].join(",");
-    const latest = [...group].filter(g => D(g.lastCost || "0").gt(0)).sort((a, b) => (b.lastCostDate || "").localeCompare(a.lastCostDate || ""))[0];
-    if (latest) { merged.lastCost = latest.lastCost; merged.lastCostDate = latest.lastCostDate; }
+    const merged = combineItems(base, others);
     const prices = [...new Set(group.filter(priced).map(g => D(g.unitPrice).toFixed()))];
     if (prices.length > 1) priceConflicts.push({ code, prices, kept: D(merged.unitPrice).toFixed() });
     keep.push(merged);
     remove.push(...others.map(o => o.id));
   }
   return { keep, remove, priceConflicts };
+}
+
+/**
+ * بيجمع بيانات أصناف تانية في صنف واحد (الكود والنوع بتوع base ما بيتغيروش): الاسم والكود الداخلي والسعر والضرايب
+ * لو ناقصين، الأسماء الصوتية وأكواد الموردين بتتجمع، وآخر سعر شراء بياخد الأحدث.
+ * aliasNames: أسماء الأصناف التانية بتتضاف أسماء صوتية (عشان الاسم اللي بتعرفه من فاتورة المورد يفضل يتلاقي).
+ */
+export function combineItems(base: CatalogItem, others: readonly CatalogItem[], aliasNames = false): CatalogItem {
+  const priced = (i: CatalogItem) => D(i.unitPrice || "0").gt(0);
+  const group = [base, ...others];
+  const merged: CatalogItem = { ...base, taxes: [...base.taxes] };
+  if (!merged.name.trim()) merged.name = others.find(o => o.name.trim())?.name ?? merged.name;
+  if (!merged.internalCode.trim()) merged.internalCode = others.find(o => o.internalCode.trim())?.internalCode ?? merged.internalCode;
+  if (!priced(merged)) {
+    const p = others.find(priced);
+    if (p) { merged.unitPrice = p.unitPrice; if (merged.taxes.length === 0) merged.taxes = [...p.taxes]; }
+  }
+  if (merged.taxes.length === 0) merged.taxes = [...(others.find(o => o.taxes.length > 0)?.taxes ?? [])];
+  const aliases = group.flatMap(g => g.voiceAliases.split(/[,،]/).map(x => x.trim()).filter(Boolean));
+  if (aliasNames) aliases.push(...others.map(o => o.name.trim()).filter(n => n && n !== merged.name.trim()));
+  merged.voiceAliases = [...new Set(aliases)].join("، ");
+  merged.supplierCodes = [...new Set(group.flatMap(g => listOf(g.supplierCodes)))].join(",");
+  const latest = [...group].filter(g => D(g.lastCost || "0").gt(0)).sort((a, b) => (b.lastCostDate || "").localeCompare(a.lastCostDate || ""))[0];
+  if (latest) { merged.lastCost = latest.lastCost; merged.lastCostDate = latest.lastCostDate; }
+  return merged;
+}
+
+// ===================== أكواد الموردين وأكواد البائع =====================
+
+const isBarcode = (s: string) => /^\d{8,14}$/.test(s.trim());
+
+/** الجزء بعد EG-رقم التسجيل- في كود EGS. */
+export function egsTail(code: string): string | null {
+  return code.trim().match(/^EG-\d+-(.+)$/)?.[1] ?? null;
+}
+
+/** الكود ده ينفع البائع ده يبيع بيه؟ GS1 (أرقام) أو EGS ببادئة رقم تسجيله. */
+export function isOwnCode(type: string, code: string, rin: string): boolean {
+  const c = code.trim();
+  if (!c) return false;
+  if (type === "GS1") return /^\d+$/.test(c);
+  return type === "EGS" && !!rin && c.startsWith(`EG-${rin}-`) && c.length > `EG-${rin}-`.length;
+}
+
+/**
+ * الكود اللي البائع يبيع بيه بدل كود المورد:
+ *  - باركود (8–14 رقم) في الكود أو آخر كود EGS أو الكود الداخلي → GS1 بالباركود ده.
+ *  - كود EGS بتاع المورد → نفس الآخر ببادئة البائع، بس لو الكود ده موجود فعلاً في أصنافه (اتجاب من أكواده المعتمدة).
+ * بيرجع الصنف لو موجود. null لو مفيش كود معروف (لازم البائع يختار).
+ */
+export function ownCodeFor(type: string, code: string, internalCode: string, rin: string, items: readonly CatalogItem[]):
+  { type: "GS1" | "EGS"; code: string; item?: CatalogItem } | null {
+  const c = code.trim();
+  const find = (t: string, k: string) => items.find(i => i.itemType === t && i.itemCode.trim() === k);
+  if (isOwnCode(type, c, rin)) return { type: type as "GS1" | "EGS", code: c, item: find(type, c) };
+  const tail = egsTail(c);
+  if (tail && rin) {
+    const mine = find("EGS", `EG-${rin}-${tail}`);
+    if (mine) return { type: "EGS", code: mine.itemCode.trim(), item: mine };
+  }
+  for (const b of [c, tail ?? "", internalCode.trim()]) {
+    if (isBarcode(b)) return { type: "GS1", code: b.replace(/^0+(?=\d{8})/, ""), item: find("GS1", b) ?? find("GS1", b.replace(/^0+(?=\d{8})/, "")) };
+  }
+  return null;
+}
+
+export interface CodeFix {
+  /** أصناف بكود مورد اتدمجت في صنف بكود البائع (الأول هيتمسح). */
+  merged: { from: CatalogItem; into: CatalogItem }[];
+  /** أصناف اتغير كودها لكود البائع (باركود)، أو اتشال منها كود المورد ومحتاجة كود. */
+  changed: CatalogItem[];
+  /** الأصناف اللي لسه محتاجة كود (اتشال منها كود المورد). */
+  needCode: CatalogItem[];
+}
+
+/**
+ * بيصلّح الأصناف اللي كودها كود EGS بتاع مورد (مش بادئة البائع): بتتدمج في صنف البائع لو اتلاقى،
+ * أو تتحول GS1 لو فيه باركود، أو كود المورد يتنقل لأكواد الموردين والكود يفضى عشان البائع يختار.
+ * أكواد الموردين بتفضل مربوطة بالصنف، فالمشتريات والمخزون ما بيتأثروش. من غير رقم تسجيل ما بيعملش حاجة.
+ */
+export function fixForeignCodes(items: CatalogItem[], rin: string): CodeFix {
+  const fix: CodeFix = { merged: [], changed: [], needCode: [] };
+  if (!rin.trim()) return fix;
+  for (const it of [...items]) {
+    if (it.itemType !== "EGS" || !it.itemCode.trim() || isOwnCode(it.itemType, it.itemCode, rin)) continue;
+    const key = `${it.itemType.trim().toUpperCase()}:${it.itemCode.trim()}`;
+    const withKey = (i: CatalogItem) => ({ ...i, supplierCodes: [...new Set([...listOf(i.supplierCodes), key])].join(",") });
+    const own = ownCodeFor(it.itemType, it.itemCode, it.internalCode, rin, items.filter(i => i.id !== it.id));
+    if (own?.item) {
+      const into = combineItems(own.item, [withKey(it)], true);
+      items.splice(items.indexOf(own.item), 1, into);
+      items.splice(items.indexOf(it), 1);
+      fix.merged.push({ from: it, into });
+      fix.changed = fix.changed.filter(c => c.id !== into.id);
+      continue;
+    }
+    const next = own ? { ...withKey(it), itemType: own.type, itemCode: own.code } : { ...withKey(it), itemCode: "" };
+    items.splice(items.indexOf(it), 1, next);
+    fix.changed.push(next);
+    if (!own) fix.needCode.push(next);
+  }
+  // دمجتين في نفس الصنف: آخر نسخة هي اللي فيها الكل
+  fix.merged = fix.merged.map(m => ({ ...m, into: items.find(i => i.id === m.into.id) ?? m.into }));
+  return fix;
 }
