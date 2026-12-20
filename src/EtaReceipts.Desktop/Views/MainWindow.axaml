@@ -81,6 +81,14 @@
             <TextBlock VerticalAlignment="Center" Text="يوم، لما التطبيق يفتح البوابة ويسجّل دخول (0 = بإيدك بس)"/>
           </StackPanel>
 
+          <TextBlock Classes="h" Text="إدخال الإيصال بالصوت"/>
+          <TextBlock Classes="note" Text="تحويل الكلام لنص بيشتغل على الجهاز نفسه بـWhisper، والصوت ما بيخرجش من الكمبيوتر. محتاج تنزّل الموديل مرة واحدة بس."/>
+          <StackPanel Orientation="Horizontal" Spacing="8">
+            <ComboBox ItemsSource="{Binding VoiceModels}" SelectedItem="{Binding VoiceModel}" MinWidth="420"/>
+            <Button Content="نزّل الموديل" Command="{Binding DownloadVoiceModelCommand}" IsEnabled="{Binding !Downloading}"/>
+          </StackPanel>
+          <TextBlock Classes="note" Text="{Binding VoiceMessage}"/>
+
           <TextBlock Classes="h" Text="فولدر ملفات الـZIP"/>
           <StackPanel Orientation="Horizontal" Spacing="8">
             <TextBox Text="{Binding Model.ExportFolder}" MinWidth="500" FlowDirection="LeftToRight" Watermark="فاضي = Documents\ETA Receipts"/>
@@ -98,8 +106,12 @@
 
     <!-- ===================== الأصناف ===================== -->
     <TabItem Header="الأصناف">
-      <Grid DataContext="{Binding ItemsPage}" x:DataType="vm:ItemsViewModel" ColumnDefinitions="*,380" Margin="8">
-        <ListBox ItemsSource="{Binding Rows}" SelectedItem="{Binding Selected}">
+      <Grid DataContext="{Binding ItemsPage}" x:DataType="vm:ItemsViewModel" ColumnDefinitions="*,380" RowDefinitions="Auto,*" Margin="8">
+        <StackPanel Spacing="4" Margin="0,0,0,6">
+          <TextBox Text="{Binding Search}" Watermark="دوّر بالاسم أو الكود"/>
+          <TextBlock Classes="note" Text="{Binding CountText}"/>
+        </StackPanel>
+        <ListBox Grid.Row="1" ItemsSource="{Binding Rows}" SelectedItem="{Binding Selected}">
           <ListBox.ItemTemplate>
             <DataTemplate x:DataType="vm:ItemRow">
               <Grid ColumnDefinitions="*,170,110,110">
@@ -111,7 +123,7 @@
             </DataTemplate>
           </ListBox.ItemTemplate>
         </ListBox>
-        <StackPanel Grid.Column="1" Margin="12,0,0,0" Spacing="6">
+        <StackPanel Grid.Column="1" Grid.RowSpan="2" Margin="12,0,0,0" Spacing="6">
           <TextBlock Classes="h" Text="بيانات الصنف"/>
           <TextBlock Text="الاسم"/>
           <TextBox Text="{Binding Name}"/>
@@ -126,6 +138,8 @@
           <TextBlock Text="السعر قبل الضريبة (جنيه)"/>
           <TextBox Text="{Binding PriceText}" FlowDirection="LeftToRight"/>
           <CheckBox Content="عليه ضريبة قيمة مضافة 14٪ (T1 / V009)" IsChecked="{Binding Vat14}"/>
+          <TextBlock Text="أسماء بتتقال بالصوت (اختياري، مفصولة بفاصلة)"/>
+          <TextBox Text="{Binding VoiceAliases}" Watermark="مثلاً: بنادول احمر، بنادول اكسترا"/>
           <StackPanel Orientation="Horizontal" Margin="0,8,0,0">
             <Button Content="حفظ" Command="{Binding SaveCommand}" Classes="accent"/>
             <Button Content="صنف جديد" Command="{Binding NewCommand}"/>
@@ -138,27 +152,14 @@
 
     <!-- ===================== إيصال جديد ===================== -->
     <TabItem Header="إيصال جديد">
-      <Grid DataContext="{Binding NewReceiptPage}" x:DataType="vm:NewReceiptViewModel" RowDefinitions="Auto,Auto,*,Auto,Auto,Auto" Margin="8">
-        <TextBlock Classes="warn" Text="{Binding SettingsWarning}" Margin="0,0,0,8"/>
-        <StackPanel Grid.Row="1" Orientation="Horizontal" Spacing="8">
-          <ComboBox ItemsSource="{Binding Items}" SelectedItem="{Binding SelectedItem}" MinWidth="380" PlaceholderText="اختار صنف">
-            <ComboBox.ItemTemplate>
-              <DataTemplate x:DataType="core:CatalogItem">
-                <TextBlock Text="{Binding Name}"/>
-              </DataTemplate>
-            </ComboBox.ItemTemplate>
-          </ComboBox>
-          <TextBlock Text="الكمية" VerticalAlignment="Center"/>
-          <TextBox Text="{Binding QuantityText}" MinWidth="70" FlowDirection="LeftToRight"/>
-          <TextBlock Text="خصم (جنيه)" VerticalAlignment="Center"/>
-          <TextBox Text="{Binding DiscountText}" MinWidth="70" FlowDirection="LeftToRight"/>
-          <Button Content="ضيف" Command="{Binding AddLineCommand}"/>
-          <Button Content="شيل السطر" Command="{Binding RemoveLineCommand}"/>
-        </StackPanel>
-        <ListBox Grid.Row="2" ItemsSource="{Binding Lines}" SelectedItem="{Binding SelectedLine}" Margin="0,8">
+      <Grid DataContext="{Binding NewReceiptPage}" x:DataType="vm:NewReceiptViewModel" ColumnDefinitions="*,400" RowDefinitions="Auto,*,Auto,Auto,Auto" Margin="8">
+        <TextBlock Grid.ColumnSpan="2" Classes="warn" Text="{Binding SettingsWarning}" Margin="0,0,0,6"/>
+
+        <!-- السطور -->
+        <ListBox Grid.Row="1" ItemsSource="{Binding Lines}" SelectedItem="{Binding SelectedLine}">
           <ListBox.ItemTemplate>
             <DataTemplate x:DataType="vm:DraftLine">
-              <Grid ColumnDefinitions="*,110,110,110,110">
+              <Grid ColumnDefinitions="*,100,90,90,100">
                 <TextBlock Text="{Binding Name}" TextWrapping="Wrap"/>
                 <TextBlock Grid.Column="1" Text="{Binding QtyText}"/>
                 <TextBlock Grid.Column="2" Text="{Binding PriceText}"/>
@@ -168,7 +169,49 @@
             </DataTemplate>
           </ListBox.ItemTemplate>
         </ListBox>
-        <StackPanel Grid.Row="3" Orientation="Horizontal" Spacing="8">
+
+        <!-- اختيار الصنف والسعر -->
+        <ScrollViewer Grid.Row="1" Grid.Column="1" Margin="10,0,0,0">
+          <StackPanel Spacing="6">
+            <TextBlock Classes="h" Text="ضيف صنف"/>
+            <TextBox Text="{Binding Search}" Watermark="دوّر بالاسم أو الكود"/>
+            <TextBlock Classes="note" Text="{Binding MatchesInfo}"/>
+            <ListBox ItemsSource="{Binding Matches}" SelectedItem="{Binding SelectedMatch}" Height="200">
+              <ListBox.ItemTemplate>
+                <DataTemplate x:DataType="vm:PickRow">
+                  <StackPanel>
+                    <TextBlock Text="{Binding Name}" TextWrapping="Wrap"/>
+                    <TextBlock Text="{Binding Info}" Classes="note" FontSize="12"/>
+                  </StackPanel>
+                </DataTemplate>
+              </ListBox.ItemTemplate>
+            </ListBox>
+            <Grid ColumnDefinitions="Auto,*,Auto,*" RowDefinitions="Auto,Auto">
+              <TextBlock Text="الكمية" VerticalAlignment="Center" Margin="0,0,6,0"/>
+              <TextBox Grid.Column="1" Text="{Binding QuantityText}" MinWidth="60" FlowDirection="LeftToRight" Margin="0,0,8,4"/>
+              <TextBlock Grid.Column="2" Text="سعر الوحدة" VerticalAlignment="Center" Margin="0,0,6,0"/>
+              <TextBox Grid.Column="3" Text="{Binding PriceText}" MinWidth="70" FlowDirection="LeftToRight" Margin="0,0,0,4"/>
+              <TextBlock Grid.Row="1" Text="خصم" VerticalAlignment="Center" Margin="0,0,6,0"/>
+              <TextBox Grid.Row="1" Grid.Column="1" Text="{Binding DiscountText}" MinWidth="60" FlowDirection="LeftToRight" Margin="0,0,8,0"/>
+            </Grid>
+            <CheckBox Content="احفظ السعر ده في الصنف للمرة الجاية" IsChecked="{Binding SavePrice}"/>
+            <StackPanel Orientation="Horizontal">
+              <Button Content="ضيف للإيصال" Command="{Binding AddLineCommand}" Classes="accent"/>
+              <Button Content="عدّل السطر المختار" Command="{Binding UpdateLineCommand}"/>
+              <Button Content="شيل السطر" Command="{Binding RemoveLineCommand}"/>
+            </StackPanel>
+            <TextBlock Classes="warn" Text="{Binding Message}"/>
+
+            <TextBlock Classes="h" Text="بالصوت" Margin="0,8,0,0"/>
+            <Button Content="{Binding RecordButtonText}" Command="{Binding ToggleRecordCommand}" IsEnabled="{Binding !VoiceBusy}" HorizontalAlignment="Left"/>
+            <TextBox Text="{Binding Transcript}" AcceptsReturn="True" TextWrapping="Wrap" Height="70" Watermark="الكلام اللي اتسمع بيظهر هنا، وتقدر تكتب أو تعدّل بإيدك"/>
+            <Button Content="حلّل الكلام وضيف" Command="{Binding ApplyTranscriptCommand}" HorizontalAlignment="Left"/>
+            <TextBlock Classes="warn" Text="{Binding VoiceProblems}"/>
+            <TextBlock Classes="note" Text="{Binding VoiceNotes}"/>
+          </StackPanel>
+        </ScrollViewer>
+
+        <StackPanel Grid.Row="2" Grid.ColumnSpan="2" Orientation="Horizontal" Spacing="8" Margin="0,8,0,0">
           <TextBlock Text="الدفع" VerticalAlignment="Center"/>
           <ComboBox ItemsSource="{Binding Payments}" SelectedItem="{Binding Payment}" MinWidth="100"/>
           <TextBlock Text="اسم العميل (اختياري)" VerticalAlignment="Center"/>
@@ -176,13 +219,10 @@
           <TextBlock Text="موبايل (اختياري)" VerticalAlignment="Center"/>
           <TextBox Text="{Binding BuyerMobile}" MinWidth="140" FlowDirection="LeftToRight"/>
         </StackPanel>
-        <TextBlock Grid.Row="4" Text="{Binding Totals}" FontSize="16" FontWeight="SemiBold" Margin="0,10"/>
-        <StackPanel Grid.Row="5" Spacing="6">
-          <StackPanel Orientation="Horizontal">
-            <Button Content="إصدار الإيصال" Command="{Binding IssueCommand}" Classes="accent" MinWidth="160"/>
-            <Button Content="فضّي" Command="{Binding ClearCommand}"/>
-          </StackPanel>
-          <TextBlock Classes="ok" Text="{Binding Message}"/>
+        <TextBlock Grid.Row="3" Grid.ColumnSpan="2" Text="{Binding Totals}" FontSize="16" FontWeight="SemiBold" Margin="0,10"/>
+        <StackPanel Grid.Row="4" Grid.ColumnSpan="2" Orientation="Horizontal">
+          <Button Content="إصدار الإيصال" Command="{Binding IssueCommand}" Classes="accent" MinWidth="160"/>
+          <Button Content="فضّي" Command="{Binding ClearCommand}"/>
         </StackPanel>
       </Grid>
     </TabItem>

@@ -56,12 +56,22 @@ Console.WriteLine("item: " + items.Message + " count=" + vm.Book.Items.Count);
 Shot(1, "3-items");
 
 var nr = vm.NewReceiptPage;
-nr.SelectedItem = nr.Items[0]; nr.QuantityText = "2"; nr.AddLineCommand.Execute(null);
-nr.SelectedItem = nr.Items[^1]; nr.QuantityText = "1"; nr.DiscountText = "5"; nr.AddLineCommand.Execute(null);
+// بحث + سعر مكتوب
+nr.Search = "كابري"; Console.WriteLine("search: " + nr.MatchesInfo);
+nr.SelectedMatch = nr.Matches[0]; nr.QuantityText = "2"; nr.PriceText = "110"; nr.SavePrice = false; nr.AddLineCommand.Execute(null);
+Console.WriteLine("line1 price: " + nr.Lines[0].PriceText + " msg=" + nr.Message);
+nr.Search = "تجريبي"; nr.SelectedMatch = nr.Matches[0]; nr.QuantityText = "1"; nr.DiscountText = "5"; nr.AddLineCommand.Execute(null);
+// تعديل السعر في سطر
+nr.SelectedLine = nr.Lines[0]; nr.PriceText = "108"; nr.UpdateLineCommand.Execute(null);
+Console.WriteLine("edited: " + nr.Lines[0].PriceText + " " + nr.Message);
+// الصوت من نص مكتوب
+nr.Transcript = "اتنين كابريس بمية وتمانية، وتلاتة فولتارين بتلاتين";
+nr.ApplyTranscriptCommand.Execute(null);
+Console.WriteLine("voice: " + nr.VoiceNotes.Replace('\n', ' ') + " || " + nr.VoiceProblems.Replace('\n', ' '));
 Shot(2, "4-new-receipt");
 nr.IssueCommand.Execute(null);
 Console.WriteLine("issue1: " + nr.Message);
-nr.SelectedItem = nr.Items[0]; nr.QuantityText = "1"; nr.AddLineCommand.Execute(null);
+nr.Search = ""; nr.SelectedMatch = nr.Matches[0]; nr.QuantityText = "1"; nr.PriceText = "108"; nr.AddLineCommand.Execute(null);
 nr.IssueCommand.Execute(null);
 Console.WriteLine("issue2: " + nr.Message);
 

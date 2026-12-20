@@ -2,6 +2,7 @@ using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
 using EtaReceipts.Core;
 using System.Text.Json;
+using EtaReceipts.Voice;
 
 namespace EtaReceipts.Desktop.ViewModels;
 
@@ -10,6 +11,18 @@ public partial class SettingsViewModel : ObservableObject
     private readonly ReceiptBook _book;
     private readonly IUi _ui;
     private readonly Action _changed;
+    private readonly SpeechToText _stt;
+
+    public sealed record ModelChoice(string Key, string Name) { public override string ToString() => Name; }
+    public ModelChoice[] VoiceModels { get; } =
+    [
+        new("LargeV3Turbo", "Large v3 Turbo - الأدق في العربي (حوالي 570 ميجا)"),
+        new("Medium", "Medium - متوسط (حوالي 540 ميجا)"),
+        new("Small", "Small - الأسرع والأقل دقة (حوالي 190 ميجا)"),
+    ];
+    [ObservableProperty] private ModelChoice? _voiceModel;
+    [ObservableProperty] private string _voiceMessage = "";
+    [ObservableProperty] private bool _downloading;
 
     [ObservableProperty] private AppSettings _model;
     [ObservableProperty] private string _nextNumberText = "";
@@ -22,9 +35,9 @@ public partial class SettingsViewModel : ObservableObject
 
     public string NextPreviewText => $"الإيصال الجاي: {EtaFormat.ReceiptNumber(Model.ReceiptPrefix ?? "", Math.Max(1, Model.NextReceiptNumber))}، و previousUUID بتاعه: {Short(_book.NextPreviousUuid())}";
 
-    public SettingsViewModel(ReceiptBook book, IUi ui, Action changed)
+    public SettingsViewModel(ReceiptBook book, IUi ui, SpeechToText stt, Action changed)
     {
-        _book = book; _ui = ui; _changed = changed;
+        _book = book; _ui = ui; _changed = changed; _stt = stt;
         _model = Clone(book.Settings);
         Load();
     }
@@ -35,6 +48,8 @@ public partial class SettingsViewModel : ObservableObject
     private void Load()
     {
         NextNumberText = Model.NextReceiptNumber.ToString(System.Globalization.CultureInfo.InvariantCulture);
+        VoiceModel = VoiceModels.FirstOrDefault(v => v.Key == Model.VoiceModel) ?? VoiceModels[0];
+        UpdateVoiceMessage();
         SyncDaysText = Model.CodeSyncEveryDays.ToString(System.Globalization.CultureInfo.InvariantCulture);
         Problems = string.Join("\n", Model.Problems().Select(p => "• " + p));
         OnPropertyChanged(nameof(NextPreviewText));
@@ -59,6 +74,7 @@ public partial class SettingsViewModel : ObservableObject
             return;
         }
         Model.CodeSyncEveryDays = (int)days;
+        Model.VoiceModel = VoiceModel?.Key ?? "LargeV3Turbo";
         Model.LastCodeSyncUtc = _book.Settings.LastCodeSyncUtc;
         Model.NextReceiptNumber = (long)n;
         Model.FirstPreviousUuid = Model.FirstPreviousUuid.Trim().ToLowerInvariant();
@@ -102,6 +118,37 @@ public partial class SettingsViewModel : ObservableObject
         {
             ImportMessage = "ما قدرتش أقرا الإيصال: " + e.Message;
         }
+    }
+
+    private VoiceModel SelectedVoice => Enum.TryParse<VoiceModel>(VoiceModel?.Key, out var m) ? m : EtaReceipts.Voice.VoiceModel.LargeV3Turbo;
+
+    partial void OnVoiceModelChanged(ModelChoice? value) => UpdateVoiceMessage();
+
+    private void UpdateVoiceMessage()
+    {
+        if (Downloading) return;
+        VoiceMessage = _stt.HasModel(SelectedVoice)
+            ? "الموديل ده متنزل وجاهز."
+            : "الموديل ده مش متنزل. دوس «نزّل الموديل» (مرة واحدة بس، ومحتاج إنترنت).";
+    }
+
+    [RelayCommand]
+    private async Task DownloadVoiceModel()
+    {
+        if (Downloading) return;
+        var m = SelectedVoice;
+        if (_stt.HasModel(m)) { UpdateVoiceMessage(); return; }
+        Downloading = true;
+        try
+        {
+            var progress = new Progress<long>(mb => VoiceMessage = $"بنزّل الموديل… {mb} ميجا");
+            await Task.Run(() => _stt.DownloadAsync(m, progress));
+            Downloading = false;
+            Model.VoiceModel = VoiceModel?.Key ?? "LargeV3Turbo";
+            var saved = _book.Settings; saved.VoiceModel = Model.VoiceModel; _book.SaveSettings(saved);
+            VoiceMessage = "اتنزل الموديل واتحفظ الاختيار. تقدر تسجّل من تبويب «إيصال جديد».";
+        }
+        catch (Exception e) { Downloading = false; VoiceMessage = "ما قدرتش أنزّل الموديل: " + e.Message; }
     }
 
     [RelayCommand]

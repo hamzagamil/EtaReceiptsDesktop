@@ -1,5 +1,6 @@
 using CommunityToolkit.Mvvm.ComponentModel;
 using EtaReceipts.Core;
+using EtaReceipts.Voice;
 
 namespace EtaReceipts.Desktop.ViewModels;
 
@@ -22,8 +23,9 @@ public partial class MainViewModel : ObservableObject
         ReceiptsPage = new ReceiptsViewModel(book, ui);
         ExportPage = new ExportViewModel(book, ui, () => ReceiptsPage.Refresh());
         ItemsPage = new ItemsViewModel(book);
-        NewReceiptPage = new NewReceiptViewModel(book, () => { ReceiptsPage.Refresh(); ExportPage.Refresh(); });
-        SettingsPage = new SettingsViewModel(book, ui, () => { ItemsPage.Refresh(); NewReceiptPage.Refresh(); });
+        var stt = new SpeechToText(Path.Combine(book.Store.Folder, "models"));
+        NewReceiptPage = new NewReceiptViewModel(book, stt, () => { ReceiptsPage.Refresh(); ExportPage.Refresh(); });
+        SettingsPage = new SettingsViewModel(book, ui, stt, () => { ItemsPage.Refresh(); NewReceiptPage.Refresh(); });
         ItemsPage.Changed = NewReceiptPage.Refresh;
         ExportPage.ItemsChanged = () => { ItemsPage.Refresh(); NewReceiptPage.Refresh(); };
         // لو الإعدادات ناقصة نفتح عليها

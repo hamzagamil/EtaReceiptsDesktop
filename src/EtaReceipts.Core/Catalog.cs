@@ -13,6 +13,8 @@ public sealed class CatalogItem
     public string UnitType { get; set; } = Defaults.UnitEach;
     public decimal UnitPrice { get; set; }
     public List<TaxRule> Taxes { get; set; } = [Defaults.Vat14];
+    /// <summary>أسماء تانية للصنف بتتقال بالصوت، مفصولة بفاصلة. مثلاً: "بنادول احمر، بنادول اكسترا".</summary>
+    public string VoiceAliases { get; set; } = "";
 
     private static readonly Regex EgsPattern = new("^EG-[0-9]+-.+$");
 
@@ -38,10 +40,10 @@ public sealed class CatalogItem
         return p;
     }
 
-    public LineInput ToLine(decimal quantity, decimal discount = 0, string? sellerRin = null)
+    public LineInput ToLine(decimal quantity, decimal discount = 0, string? sellerRin = null, decimal? unitPriceOverride = null)
     {
         var p = Problems(sellerRin);
         if (p.Count > 0) throw new InvalidOperationException($"الصنف \"{(string.IsNullOrWhiteSpace(Name) ? Id : Name)}\": " + string.Join("، ", p));
-        return new LineInput(Name, string.IsNullOrWhiteSpace(InternalCode) ? Id : InternalCode, ItemType, ItemCode.Trim(), UnitType, quantity, UnitPrice, discount, Taxes);
+        return new LineInput(Name, string.IsNullOrWhiteSpace(InternalCode) ? Id : InternalCode, ItemType, ItemCode.Trim(), UnitType, quantity, unitPriceOverride ?? UnitPrice, discount, Taxes);
     }
 }

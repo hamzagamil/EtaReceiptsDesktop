@@ -20,9 +20,12 @@
   <ItemGroup>
     <ProjectReference Include="../EtaReceipts.Core/EtaReceipts.Core.csproj" />
     <ProjectReference Include="../EtaReceipts.Uploader/EtaReceipts.Uploader.csproj" />
+    <ProjectReference Include="../EtaReceipts.Voice/EtaReceipts.Voice.csproj" />
   </ItemGroup>
   <!-- نسخة ويندوز محتاجة node بتاع ويندوز بس من Playwright -->
   <Target Name="TrimPlaywrightNode" AfterTargets="Publish" Condition="$(RuntimeIdentifier.StartsWith('win'))">
     <RemoveDir Directories="$(PublishDir).playwright/node/linux-x64;$(PublishDir).playwright/node/linux-arm64;$(PublishDir).playwright/node/darwin-x64;$(PublishDir).playwright/node/darwin-arm64" />
+    <!-- مكتبات Whisper للأنظمة التانية مش محتاجينها في نسخة ويندوز x64 -->
+    <RemoveDir Directories="$(PublishDir)runtimes/linux-arm;$(PublishDir)runtimes/linux-arm64;$(PublishDir)runtimes/linux-x64;$(PublishDir)runtimes/macos-arm64;$(PublishDir)runtimes/macos-x64;$(PublishDir)runtimes/win-arm64;$(PublishDir)runtimes/win-x86" />
   </Target>
 </Project>

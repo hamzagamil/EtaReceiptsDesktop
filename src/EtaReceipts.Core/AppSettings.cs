@@ -35,6 +35,9 @@ public sealed class AppSettings
     public int CodeSyncEveryDays { get; set; } = 7;
     public string LastCodeSyncUtc { get; set; } = "";
 
+    /// <summary>موديل تحويل الكلام لنص: Small أو Medium أو LargeV3Turbo.</summary>
+    public string VoiceModel { get; set; } = "LargeV3Turbo";
+
     public string PortalUrl { get; set; } = "https://invoicing.eta.gov.eg";
     public string ExportFolder { get; set; } = "";
 
