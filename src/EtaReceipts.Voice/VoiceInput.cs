@@ -207,6 +207,9 @@ public sealed class MicRecorder : IDisposable
             yield return ($"WASAPI {lbl}", () => NewWasapi(id, role, null));
             yield return ($"WASAPI {lbl} PCM16", () => NewWasapi(id, role, 16));
         }
+        // لو محرك الصوت المشترك في ويندوز بايظ (Initialize بيرجع E_INVALIDARG)، الوضع الحصري بيكلّم الدرايفر على طول.
+        foreach (var (lbl, id, role) in ids.Where(x => x.Role != NAudio.CoreAudioApi.Role.Communications))
+            yield return ($"WASAPI exclusive {lbl}", () => new ExclusiveWasapiCapture(GetDevice(id, role)));
         int waveInCount;
         try { waveInCount = WaveInEvent.DeviceCount; } catch { waveInCount = 0; }
         var numbers = new List<int> { -1 }; // WAVE_MAPPER
@@ -216,10 +219,15 @@ public sealed class MicRecorder : IDisposable
                 yield return ($"WaveIn #{n} {rate}Hz x{ch}", () => new WaveInEvent { DeviceNumber = n, WaveFormat = new WaveFormat(rate, 16, ch), BufferMilliseconds = 100 });
     }
 
-    private static IWaveIn NewWasapi(string? id, NAudio.CoreAudioApi.Role? role, int? bits)
+    private static NAudio.CoreAudioApi.MMDevice GetDevice(string? id, NAudio.CoreAudioApi.Role? role)
     {
         var en = new NAudio.CoreAudioApi.MMDeviceEnumerator();
-        var dev = id is not null ? en.GetDevice(id) : en.GetDefaultAudioEndpoint(NAudio.CoreAudioApi.DataFlow.Capture, role!.Value);
+        return id is not null ? en.GetDevice(id) : en.GetDefaultAudioEndpoint(NAudio.CoreAudioApi.DataFlow.Capture, role!.Value);
+    }
+
+    private static IWaveIn NewWasapi(string? id, NAudio.CoreAudioApi.Role? role, int? bits)
+    {
+        var dev = GetDevice(id, role);
         var cap = new NAudio.CoreAudioApi.WasapiCapture(dev, false, 100) { ShareMode = NAudio.CoreAudioApi.AudioClientShareMode.Shared };
         if (bits is int b)
         {
@@ -392,6 +400,87 @@ public sealed class MicRecorder : IDisposable
     }
 
     public void Dispose() { try { _capture?.Dispose(); } catch { } _capture = null; }
+}
+
+/// <summary>
+/// تسجيل WASAPI في الوضع الحصري (Exclusive) بحلقة polling بسيطة. بيشتغل حتى لو محرك الصوت المشترك في ويندوز
+/// رافض أي Initialize (E_INVALIDARG)، لأنه بيكلّم الدرايفر مباشرة. WasapiCapture بتاع NAudio بيفشل في الحالة دي.
+/// </summary>
+internal sealed class ExclusiveWasapiCapture(NAudio.CoreAudioApi.MMDevice device) : IWaveIn
+{
+    private NAudio.CoreAudioApi.AudioClient? _client;
+    private Thread? _thread;
+    private volatile bool _stop;
+
+    public WaveFormat WaveFormat { get; set; } = new(48000, 16, 2);
+    public event EventHandler<WaveInEventArgs>? DataAvailable;
+    public event EventHandler<StoppedEventArgs>? RecordingStopped;
+
+    public void StartRecording()
+    {
+        var mix = device.AudioClient.MixFormat;
+        var formats = new List<WaveFormat>
+        {
+            new(mix.SampleRate, 16, mix.Channels), new(48000, 16, 2), new(48000, 16, 1),
+            new(44100, 16, 2), new(16000, 16, 1), new(mix.SampleRate, 32, mix.Channels),
+        };
+        const long duration = 1_000_000; // 100ms بوحدات 100ns
+        Exception? last = null;
+        foreach (var f in formats)
+        {
+            var client = device.AudioClient; // كل مرة AudioClient جديد: اللي فشل Initialize بتاعه ما ينفعش يتعاد
+            try
+            {
+                client.Initialize(NAudio.CoreAudioApi.AudioClientShareMode.Exclusive, NAudio.CoreAudioApi.AudioClientStreamFlags.None, duration, duration, f, Guid.Empty);
+                _client = client; WaveFormat = f;
+                break;
+            }
+            catch (Exception e) { last = e; try { client.Dispose(); } catch { } }
+        }
+        if (_client is null) throw last ?? new InvalidOperationException("مفيش صيغة اشتغلت في الوضع الحصري");
+        var capture = _client.AudioCaptureClient;
+        _client.Start();
+        _stop = false;
+        _thread = new Thread(() => Loop(_client, capture)) { IsBackground = true, Name = "mic-exclusive" };
+        _thread.SetApartmentState(ApartmentState.MTA);
+        _thread.Start();
+    }
+
+    private void Loop(NAudio.CoreAudioApi.AudioClient client, NAudio.CoreAudioApi.AudioCaptureClient capture)
+    {
+        Exception? error = null;
+        var buffer = new byte[WaveFormat.AverageBytesPerSecond];
+        try
+        {
+            while (!_stop)
+            {
+                Thread.Sleep(10);
+                while (capture.GetNextPacketSize() > 0)
+                {
+                    var ptr = capture.GetBuffer(out var frames, out var flags);
+                    var bytes = frames * WaveFormat.BlockAlign;
+                    if (bytes > buffer.Length) buffer = new byte[bytes];
+                    if ((flags & NAudio.CoreAudioApi.AudioClientBufferFlags.Silent) != 0) Array.Clear(buffer, 0, bytes);
+                    else System.Runtime.InteropServices.Marshal.Copy(ptr, buffer, 0, bytes);
+                    capture.ReleaseBuffer(frames);
+                    DataAvailable?.Invoke(this, new WaveInEventArgs(buffer, bytes));
+                }
+            }
+        }
+        catch (Exception e) { error = e; }
+        try { client.Stop(); } catch { }
+        RecordingStopped?.Invoke(this, new StoppedEventArgs(error));
+    }
+
+    public void StopRecording() => _stop = true;
+
+    public void Dispose()
+    {
+        _stop = true;
+        _thread?.Join(1000);
+        try { _client?.Dispose(); } catch { }
+        _client = null;
+    }
 }
 
 /// <summary>كل طرق التسجيل فشلت. فيها نصيحة على حسب السبب الغالب.</summary>
