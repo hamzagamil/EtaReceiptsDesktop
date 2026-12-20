@@ -5,3 +5,7 @@ obj/
 publish/
 shots/
 credentials.txt
+web/node_modules/
+web/dist/
+web/.wrangler/
+web/.dev.vars

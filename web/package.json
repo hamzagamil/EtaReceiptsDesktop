@@ -1,0 +1,33 @@
+{
+  "name": "eta-receipts-web",
+  "private": true,
+  "version": "0.1.0",
+  "type": "module",
+  "scripts": {
+    "dev": "node scripts/fixcase.mjs vite",
+    "build": "node scripts/fixcase.mjs \"tsc --noEmit -p . && vite build\"",
+    "preview": "node scripts/fixcase.mjs vite preview",
+    "test": "node scripts/fixcase.mjs vitest run",
+    "typecheck": "tsc --noEmit -p .",
+    "deploy": "npm run build && cf deploy --prebuilt"
+  },
+  "dependencies": {
+    "decimal.js": "^10.6.0",
+    "fflate": "^0.8.4",
+    "hono": "^5.0.3",
+    "react": "^19.3.1",
+    "react-dom": "^19.3.1"
+  },
+  "devDependencies": {
+    "@cloudflare/vite-plugin": "^2.0.0",
+    "@types/node": "^26.6.12",
+    "@types/react": "^19.3.4",
+    "@types/react-dom": "^19.3.0",
+    "@vitejs/plugin-react": "^6.3.1",
+    "cf": "^1.2.0",
+    "typescript": "^7.1.2",
+    "vite": "^8.4.4",
+    "vitest": "^5.1.2",
+    "wrangler": "^4.176.0"
+  }
+}
