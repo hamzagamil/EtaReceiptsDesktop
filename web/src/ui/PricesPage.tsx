@@ -21,7 +21,7 @@ interface Row {
 export function PricesPage({ onItemsChanged }: { onItemsChanged: () => void }) {
   const [invoices, setInvoices] = useState<ReceivedInvoice[]>([]);
   const [images, setImages] = useState<string[]>([]);
-  const [ocr, setOcr] = useState<{ text: string; lines: OcrLine[]; confidence: number } | null>(null);
+  const [ocr, setOcr] = useState<{ text: string; lines: OcrLine[]; confidence: number; engine: "paddle" | "tesseract" } | null>(null);
   const [progress, setProgress] = useState("");
   const [invoiceId, setInvoiceId] = useState("");
   const [why, setWhy] = useState("");
@@ -135,6 +135,7 @@ export function PricesPage({ onItemsChanged }: { onItemsChanged: () => void }) {
             <p className="note">
               {detail.issuerName} · {detail.internalId} · {detail.dateTimeIssued.slice(0, 10)} — اتلاقى {found} من {rows.length} صنف في الصورة.
               جودة القراية {Math.round(ocr?.confidence ?? 0)}٪.
+              {ocr?.engine === "tesseract" && " موديل قراية الأرقام ما اشتغلش على الجهاز ده، فالقراية أضعف: راجع الأسعار كويس."}
             </p>
             <div className="list" style={{ maxHeight: "70vh" }}>
               <table>

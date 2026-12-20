@@ -12,11 +12,13 @@
     "deploy": "npm run build && cf deploy --prebuilt"
   },
   "dependencies": {
+    "@gutenye/ocr-models": "1.4.2",
     "@tesseract.js-data/ara": "^1.0.0",
     "@tesseract.js-data/eng": "^1.0.0",
     "decimal.js": "^10.6.0",
     "fflate": "^0.8.4",
     "hono": "^5.0.3",
+    "onnxruntime-web": "1.31.1",
     "react": "^19.3.1",
     "react-dom": "^19.3.1",
     "tesseract.js": "^7.0.0"

@@ -167,12 +167,15 @@ function lineNeighbor(wipe: Uint8Array, q: number, w: number, h: number): boolea
   return n >= 1;
 }
 
-/** كل الخطوات: أبيض وأسود، تعديل الميل، شيل الخطوط. بيرجع الصورة الجاهزة والميل اللي اتصلح. */
-export function prepareForOcr(img: Gray): { image: Gray; skewDeg: number } {
+/**
+ * كل الخطوات: أبيض وأسود، تعديل الميل، شيل الخطوط. بيرجع الصورة الجاهزة والميل اللي اتصلح،
+ * و gray = الصورة الرمادي بعد تعديل الميل بس (نفس الأبعاد والأماكن)، لموديل PaddleOCR اللي بيحب الصورة زي ما هي.
+ */
+export function prepareForOcr(img: Gray): { image: Gray; skewDeg: number; gray: Gray } {
   let bw = binarize(img);
   const skewDeg = estimateSkew(bw);
   bw = deskew(bw, skewDeg);
-  return { image: removeLines(bw), skewDeg };
+  return { image: removeLines(bw), skewDeg, gray: deskew(img, skewDeg) };
 }
 
 /** للتجربة من غير canvas. */
