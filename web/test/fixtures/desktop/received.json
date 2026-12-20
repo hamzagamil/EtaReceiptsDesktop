@@ -1,0 +1,47 @@
+[
+  {
+    "Uuid": "D8J4TEST",
+    "InternalId": "9149",
+    "DocumentType": "i",
+    "IssuerId": "513135154",
+    "IssuerName": "مورد",
+    "DateTimeIssued": "2026-12-01T10:00:00Z",
+    "DateTimeReceived": "",
+    "Total": 1471.8564,
+    "Status": "Valid",
+    "Lines": [
+      {
+        "Description": "بنادول",
+        "ItemType": "GS1",
+        "ItemCode": "6221000000017",
+        "InternalCode": "",
+        "UnitType": "BOX",
+        "Quantity": 10,
+        "UnitCostEgp": 38.4,
+        "Total": 437.76,
+        "Key": "GS1:6221000000017",
+        "IsGoods": true
+      }
+    ],
+    "HasLines": true,
+    "FetchedAtUtc": "",
+    "IsValid": true,
+    "QuantitySign": 1
+  },
+  {
+    "Uuid": "NOLINES1",
+    "InternalId": "",
+    "DocumentType": "i",
+    "IssuerId": "",
+    "IssuerName": "",
+    "DateTimeIssued": "2026-12-02T10:00:00Z",
+    "DateTimeReceived": "",
+    "Total": 0,
+    "Status": "Valid",
+    "Lines": [],
+    "HasLines": false,
+    "FetchedAtUtc": "",
+    "IsValid": true,
+    "QuantitySign": 1
+  }
+]

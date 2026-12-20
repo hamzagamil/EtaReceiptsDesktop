@@ -1,0 +1,61 @@
+[
+  {
+    "Id": "aa000001",
+    "Name": "بنادول ادفانس",
+    "ItemType": "GS1",
+    "ItemCode": "6221000000017",
+    "InternalCode": "",
+    "UnitType": "BOX",
+    "UnitPrice": 50.125,
+    "Taxes": [
+      {
+        "TaxType": "T1",
+        "SubType": "V009",
+        "Rate": 14
+      }
+    ],
+    "VoiceAliases": "",
+    "SupplierCodes": "GS1:6221000000017",
+    "LastCost": 38.4,
+    "LastCostDate": "2026-12-02T10:00:00Z"
+  },
+  {
+    "Id": "aa000002",
+    "Name": "كريم",
+    "ItemType": "EGS",
+    "ItemCode": "EG-123456789-77",
+    "InternalCode": "",
+    "UnitType": "EA",
+    "UnitPrice": 12.5,
+    "Taxes": [
+      {
+        "TaxType": "T1",
+        "SubType": "V009",
+        "Rate": 14
+      },
+      {
+        "TaxType": "T4",
+        "SubType": "W010",
+        "Rate": 0.5
+      }
+    ],
+    "VoiceAliases": "كريم ترطيب",
+    "SupplierCodes": "",
+    "LastCost": 0,
+    "LastCostDate": ""
+  },
+  {
+    "Id": "aa000003",
+    "Name": "شراب",
+    "ItemType": "GS1",
+    "ItemCode": "6221000000024",
+    "InternalCode": "",
+    "UnitType": "EA",
+    "UnitPrice": 0,
+    "Taxes": [],
+    "VoiceAliases": "",
+    "SupplierCodes": "",
+    "LastCost": 131.858,
+    "LastCostDate": ""
+  }
+]

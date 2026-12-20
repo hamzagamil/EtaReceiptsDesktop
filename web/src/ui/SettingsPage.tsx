@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import type { AppSettings } from "../core/catalog";
 import { api } from "./api";
+import { DesktopImport } from "./DesktopImport";
 
 type Field = [keyof AppSettings, string, boolean?];
 
@@ -59,6 +60,7 @@ export function SettingsPage({ onSaved }: { onSaved: () => void }) {
 
   return (
     <>
+      <DesktopImport onDone={() => { void api.settings().then(load); onSaved(); }} />
       <div className="card">
         <h2>املا من إيصال قديم</h2>
         <p className="note">الزق JSON آخر إيصال من البوابة (اللي فيه rawDocument). بياخد منه بيانات البائع والسيريال و UUID آخر إيصال والأصناف.</p>

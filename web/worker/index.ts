@@ -8,7 +8,8 @@ import { parseNumber } from "../src/core/money";
 import { PaymentMethods } from "../src/core/model";
 import { computeStock } from "../src/core/portal";
 import { AccessDenied, requireAccess } from "./access";
-import { act, closePortal, forgetAuth, getAuth, getSession, openPortal, SessionGone } from "./portal";
+import { apiUrl, EtaAuthFailed, EtaNotConfigured, etaConfigured, etaGet, etaToken } from "./eta-api";
+import { ImportRefused, importItems, importReceived, importReceipts, importState } from "./importer";
 import { cancelJob, getJob, startJob, stepJob } from "./sync";
 import { isValidDoc, quantitySign } from "../src/core/portal";
 import {
@@ -34,7 +35,8 @@ app.use(async (c, next) => {
 
 app.onError((err, c) => {
   if (err instanceof HTTPException) return c.json({ error: err.message }, err.status);
-  if (err instanceof SessionGone) return c.json({ error: err.message, sessionGone: true }, 409);
+  if (err instanceof ImportRefused) return c.json({ error: err.message }, 409);
+  if (err instanceof EtaNotConfigured || err instanceof EtaAuthFailed) return c.json({ error: err.message }, 502);
   console.error(err);
   return c.json({ error: err instanceof Error ? err.message : String(err) }, 500);
 });
@@ -271,24 +273,22 @@ app.post("/zips/:name/return", async c => {
   return c.json({ returned: r.meta.changes });
 });
 
-// ===================== البوابة =====================
+// ===================== الـAPI الرسمي بتاع المصلحة (حساب ERP) =====================
 
-/** حالة البوابة: فيه متصفح مفتوح؟ فيه صلاحية متسجلة ومن إمتى؟ */
-app.get("/portal/status", async c => {
-  const [session, auth, job] = await Promise.all([getSession(c.env.DB), getAuth(c.env.DB), getJob(c.env.DB)]);
-  return c.json({ session: session ? { startedAt: session.startedAt } : null, auth: auth ? { capturedAt: auth.capturedAt, apiBase: auth.apiBase } : null, job });
+/** متظبط ولا لأ، والجلب الحالي. ما بيكلمش المصلحة. */
+app.get("/eta/status", async c => c.json({ configured: etaConfigured(c.env), apiBase: apiUrl(c.env), job: await getJob(c.env.DB) }));
+
+/** بيجرب الاتصال: توكن جديد من id.eta.gov.eg، وطلب بسيط (أنواع المستندات). */
+app.post("/eta/test", async c => {
+  const started = Date.now();
+  await etaToken(c.env, true);
+  const r = await etaGet(c.env, "/api/v1.0/documenttypes");
+  return c.json({
+    ok: r.status === 200, status: r.status, ms: Date.now() - started,
+    message: r.status === 200 ? "الاتصال شغال: المصلحة قبلت حساب الـERP وردت على الـAPI."
+      : `التوكن اتاخد، بس الـAPI رد بـ${r.status}: ${r.body.slice(0, 200)}`,
+  });
 });
-
-app.post("/portal/open", async c => c.json(await openPortal(c.env, (await getSettings(c.env.DB)).portalUrl)));
-
-/** الخانات اللي اتملت (ref → قيمة) والزرار اللي اتداس، أو عنوان يروحله. */
-app.post("/portal/act", async c => {
-  const b = await c.req.json<{ fields?: Record<string, string>; action?: string | null; goto?: string | null }>();
-  return c.json(await act(c.env, { fields: b.fields ?? {}, action: b.action ?? null, goto: b.goto ?? null }));
-});
-
-app.post("/portal/close", async c => { await closePortal(c.env); return c.json({ ok: true }); });
-app.post("/portal/forget", async c => { await forgetAuth(c.env); return c.json({ ok: true }); });
 
 // ===================== المشتريات (الفواتير المستلمة) =====================
 
@@ -316,5 +316,28 @@ app.post("/received/sync/step", async c => {
   catch (e) { throw bad((e as Error).message); }
 });
 app.post("/received/sync/cancel", async c => c.json(await cancelJob(c.env.DB)));
+
+// ===================== استيراد بيانات تطبيق الديسكتوب =====================
+// الصفحة بتحوّل الملفات (src/core/desktop.ts) وبتبعت دفعات صغيرة.
+
+const chunk = <T>(v: unknown, max: number, what: string): T[] => {
+  if (!Array.isArray(v)) throw bad(`${what} لازم تبقى قايمة`);
+  if (v.length > max) throw bad(`ابعت ${what} على دفعات (لحد ${max} في المرة)`);
+  return v as T[];
+};
+
+app.get("/import/state", async c => c.json(await importState(c.env.DB)));
+app.post("/import/items", async c => {
+  const b = await c.req.json<{ items?: unknown; overwrite?: boolean }>();
+  return c.json(await importItems(c.env.DB, chunk(b.items, 300, "الأصناف"), !!b.overwrite));
+});
+app.post("/import/receipts", async c => {
+  const b = await c.req.json<{ receipts?: unknown }>();
+  return c.json(await importReceipts(c.env.DB, chunk(b.receipts, 100, "الإيصالات")));
+});
+app.post("/import/received", async c => {
+  const b = await c.req.json<{ invoices?: unknown }>();
+  return c.json(await importReceived(c.env.DB, chunk(b.invoices, 100, "الفواتير المستلمة")));
+});
 
 export default app;

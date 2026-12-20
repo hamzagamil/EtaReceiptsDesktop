@@ -4,18 +4,12 @@ import type { ReceiptRecord } from "../core/model";
 
 export type Receipt = ReceiptRecord & { seq: number };
 export interface ReceiptStats { total: number; pending: number; oldestPending: string | null }
-export interface PortalView {
-  url: string; title: string; screenshot: string; loggedIn: boolean; message: string;
-  fields: { ref: string; kind: string; label: string; value: string }[];
-  actions: { ref: string; text: string }[];
-}
 export interface SyncJob {
   phase: "search" | "recent" | "lines" | "done" | "failed"; message: string; errors: string[];
   found: number; added: number; linesDone: number; linesFailed: number; linesTotal: number; startedAt: string; finishedAt: string;
 }
-export interface PortalStatus {
-  session: { startedAt: string } | null; auth: { capturedAt: string; apiBase: string } | null; job: SyncJob | null;
-}
+export interface EtaStatus { configured: boolean; apiBase: string; job: SyncJob | null }
+export interface EtaTest { ok: boolean; status: number; ms: number; message: string }
 export interface ReceivedResponse {
   invoices: { uuid: string; internalId: string; issuerName: string; dateTimeIssued: string; total: string; status: string; kind: number; lines: number | null; valid: boolean }[];
   stock: { itemId: string | null; key: string; name: string; received: string; sold: string; remaining: string; problems: boolean }[];
@@ -61,11 +55,8 @@ export const api = {
   returnZip: (name: string) => call<{ returned: number }>("POST", `/zips/${encodeURIComponent(name)}/return`),
   zipUrl: (name: string) => `/api/zips/${encodeURIComponent(name)}`,
 
-  portalStatus: () => call<PortalStatus>("GET", "/portal/status"),
-  portalOpen: () => call<PortalView>("POST", "/portal/open"),
-  portalAct: (body: { fields?: Record<string, string>; action?: string | null; goto?: string | null }) => call<PortalView>("POST", "/portal/act", body),
-  portalClose: () => call<{ ok: true }>("POST", "/portal/close"),
-  portalForget: () => call<{ ok: true }>("POST", "/portal/forget"),
+  etaStatus: () => call<EtaStatus>("GET", "/eta/status"),
+  etaTest: () => call<EtaTest>("POST", "/eta/test"),
 
   received: () => call<ReceivedResponse>("GET", "/received"),
   syncStart: (from: string) => call<SyncJob>("POST", "/received/sync", { from }),

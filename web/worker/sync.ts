@@ -1,9 +1,11 @@
-// جلب الفواتير المستلمة على خطوات صغيرة: كل نداء لـstep بيعمل حاجة واحدة (صفحة بحث، أو كام مستند)
+// جلب الفواتير المستلمة بالـAPI الرسمي، على خطوات صغيرة: كل نداء لـstep بيعمل حاجة واحدة (صفحة بحث، أو كام مستند)
 // وبيحفظ مكانه في D1. الصفحة بتنادي step لحد ما يخلص، فمفيش طلب طويل يقطع، ولو وقف بيكمّل.
-// نفس ترتيب تطبيق الديسكتوب: Search documents الرسمي (30 يوم، كل الصفحات، طلب كل ثانيتين)،
-// ولو رجّع صفر أو فشل: قايمة Recent بتاعة البوابة (آخر 30 يوم بس). وبعدها سطور كل فاتورة جديدة.
+//  1) Search documents (direction=Received)، فترات 30 يوم، كل الصفحات (continuationToken)، طلب كل ثانيتين.
+//  2) لو البحث فشل أو رجّع صفر: Recent documents بأرقام الصفحات (نفس الفترات).
+//  3) سطور كل فاتورة جديدة: GET /api/v1.0/documents/{uuid}/raw، ولو ما نفعش /details.
+//  4) الأصناف: الجديد بيتضاف، والموجود بيتحدث آخر سعر شراء ليه.
 import { fillFromDocument, mergeIntoCatalog, mergeSummaries, parseSearch, searchWindows, type ReceivedInvoice } from "../src/core/portal";
-import { getAuth, portalGet } from "./portal";
+import { etaConfigured, etaGet, type EtaEnv } from "./eta-api";
 import {
   batchAll, countReceivedNeedingLines, getReceivedByIds, getSettings, listItems, listReceived, receivedNeedingLines,
   saveItemStmt, saveReceivedStmt, saveSettingsStmt,
@@ -44,9 +46,9 @@ export async function getJob(db: D1Database): Promise<SyncJob | null> {
 const saveJob = (db: D1Database, j: SyncJob) =>
   db.prepare(`INSERT INTO sync (key, json) VALUES ('received', ?) ON CONFLICT(key) DO UPDATE SET json = excluded.json`).bind(JSON.stringify(j));
 
-export async function startJob(env: Env, fromDate: string): Promise<SyncJob> {
+export async function startJob(env: EtaEnv, fromDate: string): Promise<SyncJob> {
   if (!/^\d{4}-\d{2}-\d{2}$/.test(fromDate)) throw new Error("اكتب التاريخ بالشكل 2026-01-31.");
-  if (!(await getAuth(env.DB))) throw new Error("سجّل دخول البوابة الأول.");
+  if (!etaConfigured(env)) throw new Error("بيانات حساب الـERP مش متظبطة (ETA_CLIENT_ID و ETA_CLIENT_SECRET).");
   // من أول اليوم بتوقيت القاهرة (UTC+2)
   const from = new Date(`${fromDate}T00:00:00+02:00`);
   const to = new Date();
@@ -71,6 +73,13 @@ async function throttle(job: SyncJob) {
   job.lastSearchAt = Date.now();
 }
 
+/** رسالة واضحة لردود المصلحة اللي معناها إن الحساب مش مسموحله. */
+function refusal(status: number, body: string): string | null {
+  if (status === 403) return "المصلحة رفضت (403). غالباً حسابك عليه علامة «B2B Deny ERP Document Retrieval» اللي بتمنع جلب المستندات بالـERP، أو صلاحيات حساب الـERP ناقصة. " + body.slice(0, 160);
+  if (status === 401) return "المصلحة رفضت التوكن (401) حتى بعد تجديده. اتأكد من حساب الـERP.";
+  return null;
+}
+
 /** بيحفظ الملخصات: الجديد بيتضاف، والموجود حالته بتتحدث (السطور اللي اتجابت قبل كده بتفضل). */
 async function storeSummaries(db: D1Database, job: SyncJob, items: ReceivedInvoice[], ownRin: string) {
   const mine = items.filter(i => !ownRin || i.issuerId !== ownRin);
@@ -82,63 +91,65 @@ async function storeSummaries(db: D1Database, job: SyncJob, items: ReceivedInvoi
 }
 
 /** خطوة واحدة. بترجع الشغلانة بعد الخطوة. */
-export async function stepJob(env: Env): Promise<SyncJob> {
+export async function stepJob(env: EtaEnv): Promise<SyncJob> {
   const db = env.DB;
   const job = await getJob(db);
   if (!job || job.phase === "done" || job.phase === "failed") throw new Error("مفيش جلب شغال. ابدأ جلب جديد.");
-  const auth = await getAuth(db);
-  if (!auth) { job.phase = "failed"; job.message = "صلاحية البوابة مش موجودة. سجّل دخول تاني وابدأ من جديد."; await saveJob(db, job).run(); return job; }
+  job.failedUuids ??= [];
   const settings = await getSettings(db);
 
   try {
     if (job.phase === "search") {
       const w = job.windows[job.window];
       await throttle(job);
-      const url = `${auth.apiBase}/api/v1.0/documents/search?submissionDateFrom=${D(w.from)}&submissionDateTo=${D(w.to)}` +
-        `&direction=Received&pageSize=100&continuationToken=${encodeURIComponent(job.continuationToken)}`;
-      const r = await portalGet(env, url);
-      if (r.status === 401 || r.status === 403) throw new Error("البوابة رفضت الصلاحية (انتهت الجلسة). سجّل دخول تاني وكمّل.");
+      const r = await etaGet(env, `/api/v1.0/documents/search?submissionDateFrom=${D(w.from)}&submissionDateTo=${D(w.to)}` +
+        `&direction=Received&pageSize=100&continuationToken=${encodeURIComponent(job.continuationToken)}`);
+      const no = refusal(r.status, r.body);
+      if (no) throw new Error(no);
       if (r.status !== 200) {
-        job.errors.push(`search رد بـ${r.status}`);
-        job.phase = "recent"; job.page = 1;
-        job.message = `البحث الرسمي رد بـ${r.status}، هجرب قايمة البوابة (آخر 30 يوم).`;
+        job.errors.push(`search رد بـ${r.status}: ${r.body.slice(0, 160)}`);
+        job.phase = "recent"; job.window = 0; job.page = 1;
+        job.message = `البحث رد بـ${r.status}، هجرب Recent documents.`;
       } else {
         const { items, continuationToken } = parseSearch(r.body);
         await storeSummaries(db, job, items, settings.rin);
         job.message = `الفترة ${job.window + 1} من ${job.windows.length} (${w.from.slice(0, 10)} لـ${w.to.slice(0, 10)})، صفحة ${job.page}: لقيت ${job.found} مستند (${job.added} جديد)`;
         if (items.length > 0 && continuationToken) { job.continuationToken = continuationToken; job.page++; }
         else if (job.window + 1 < job.windows.length) { job.window++; job.continuationToken = ""; job.page = 1; }
-        else if (job.found === 0) { job.phase = "recent"; job.page = 1; job.message = "البحث الرسمي رجّع صفر، هجرب قايمة البوابة (آخر 30 يوم)."; }
+        else if (job.found === 0) { job.phase = "recent"; job.window = 0; job.page = 1; job.message = "البحث رجّع صفر، هجرب Recent documents."; }
         else job.phase = "lines";
       }
     } else if (job.phase === "recent") {
+      const w = job.windows[job.window];
       await throttle(job);
-      const r = await portalGet(env, `${auth.apiBase}/api/v1/documents/recent?PageSize=100&PageNo=${job.page}&InvoiceDirection=received`);
-      if (r.status === 401 || r.status === 403) throw new Error("البوابة رفضت الصلاحية (انتهت الجلسة). سجّل دخول تاني وكمّل.");
+      const r = await etaGet(env, `/api/v1.0/documents/recent?pageNo=${job.page}&pageSize=100&submissionDateFrom=${D(w.from)}&submissionDateTo=${D(w.to)}&direction=Received`);
+      const no = refusal(r.status, r.body);
+      if (no) throw new Error(no);
       if (r.status !== 200) {
-        job.errors.push(`recent رد بـ${r.status}`);
+        job.errors.push(`recent رد بـ${r.status}: ${r.body.slice(0, 160)}`);
         job.phase = "lines";
       } else {
         const { items, totalPages } = parseSearch(r.body);
-        const before = job.found;
         await storeSummaries(db, job, items, settings.rin);
-        job.message = `(قايمة البوابة) صفحة ${job.page}: لقيت ${job.found} مستند`;
-        if (items.length === 0 || job.found === before || (totalPages !== null && job.page >= totalPages) || (totalPages === null && items.length < 100)) job.phase = "lines";
-        else job.page++;
+        job.message = `(Recent) الفترة ${job.window + 1} من ${job.windows.length}، صفحة ${job.page}: لقيت ${job.found} مستند`;
+        const lastPage = items.length === 0 || (totalPages !== null ? job.page >= totalPages : items.length < 100);
+        if (!lastPage) job.page++;
+        else if (job.window + 1 < job.windows.length) { job.window++; job.page = 1; }
+        else job.phase = "lines";
       }
     }
 
     if (job.phase === "lines") {
-      job.failedUuids ??= [];
       const batch = (await receivedNeedingLines(db, LINES_PER_STEP + job.failedUuids.length))
         .filter(i => !job.failedUuids.includes(i.uuid)).slice(0, LINES_PER_STEP);
       if (job.linesTotal === 0) job.linesTotal = await countReceivedNeedingLines(db);
       if (batch.length > 0) {
         for (const inv of batch) {
           try {
-            let ok = false; let last = "";
+            let ok = false, last = "";
             for (const path of ["raw", "details"]) {
-              const r = await portalGet(env, `${auth.apiBase}/api/v1.0/documents/${encodeURIComponent(inv.uuid)}/${path}`);
+              const r = await etaGet(env, `/api/v1.0/documents/${encodeURIComponent(inv.uuid)}/${path}`);
+              if (r.status === 403) { last = refusal(403, r.body)!; break; }
               if (r.status !== 200) { last = `${path} رد بـ${r.status}`; continue; }
               try { fillFromDocument(inv, r.body); ok = true; break; } catch (e) { last = `${path}: ${(e as Error).message}: ${r.body.slice(0, 200)}`; }
             }
@@ -162,7 +173,7 @@ export async function stepJob(env: Env): Promise<SyncJob> {
         await batchAll(db, stmts);
         job.phase = "done"; job.finishedAt = new Date().toISOString();
         job.message = `خلص: ${job.found} مستند مستلم (${job.added} جديد${job.statusChanged ? `، ${job.statusChanged} حالته اتغيرت` : ""}). ` +
-          `اتجابت أصناف ${job.linesDone} فاتورة${job.linesFailed ? ` و${job.linesFailed} ما اتجابتش` : ""}. ` +
+          `اتجابت أصناف ${job.linesDone} فاتورة${job.linesFailed ? ` و${job.linesFailed} ما اتجابتش (هتتجرب تاني في الجلب الجاي)` : ""}. ` +
           `اتضاف ${added.length} صنف جديد واتحدث آخر سعر شراء لـ${updated.length} صنف.` +
           (added.length ? " الأصناف الجديدة من غير سعر بيع ولا ضريبة، فكمّلها من تبويب الأصناف قبل ما تبيعها." : "");
       }

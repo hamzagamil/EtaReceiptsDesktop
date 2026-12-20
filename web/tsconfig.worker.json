@@ -1,7 +1,9 @@
 {
   "compilerOptions": {
     "target": "ES2022",
-    "lib": ["ES2023"],
+    "lib": [
+      "ES2023"
+    ],
     "module": "ESNext",
     "moduleResolution": "bundler",
     "strict": true,
@@ -10,5 +12,10 @@
     "isolatedModules": true,
     "types": []
   },
-  "include": ["worker", "src/core", ".cloudflare/types/index.d.ts"]
+  "include": [
+    "worker",
+    "src/core",
+    ".cloudflare/types/index.d.ts",
+    "test/eta-api.test.ts"
+  ]
 }

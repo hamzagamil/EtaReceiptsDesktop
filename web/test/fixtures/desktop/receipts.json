@@ -1,0 +1,41 @@
+[
+  {
+    "Uuid": "a7872ca0ccd7efe48a462a604dbee095304ff133d3e58598eabff5adad06ba19",
+    "PreviousUuid": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+    "ReceiptNumber": "D-000041",
+    "DateTimeIssuedUtc": "2026-12-18T09:00:00Z",
+    "TotalAmount": 84.63,
+    "LineCount": 2,
+    "Summary": "1 × بنادول ادفانس، 2 × كريم",
+    "DocumentJson": "{\"header\":{\"dateTimeIssued\":\"2026-12-18T09:00:00Z\",\"receiptNumber\":\"D-000041\",\"uuid\":\"a7872ca0ccd7efe48a462a604dbee095304ff133d3e58598eabff5adad06ba19\",\"previousUUID\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"referenceOldUUID\":\"\",\"currency\":\"EGP\",\"exchangeRate\":0},\"seller\":{\"rin\":\"123456789\",\"companyTradeName\":\"صيدلية \\\"تجريبية\\\"\",\"branchCode\":\"0\",\"branchAddress\":{\"country\":\"EG\",\"governate\":\"القاهرة\",\"regionCity\":\"مدينة نصر\",\"street\":\"شارع 9\",\"buildingNumber\":\"5\",\"postalCode\":\"11765\",\"floor\":null,\"room\":null,\"landmark\":null,\"additionalInformation\":\" \"},\"deviceSerialNumber\":\"TEST-POS-1\",\"syndicateLicenseNumber\":\"\",\"activityCode\":\"4772\"},\"buyer\":{\"type\":\"P\",\"paymentNumber\":\"\"},\"itemData\":[{\"taxableItems\":[{\"taxType\":\"T1\",\"amount\":7.02,\"subType\":\"V009\",\"rate\":14}],\"internalCode\":\"aa000001\",\"description\":\"بنادول ادفانس\",\"itemType\":\"GS1\",\"itemCode\":\"6221000000017\",\"unitType\":\"BOX\",\"quantity\":1,\"unitPrice\":50.13,\"netSale\":50.13,\"totalSale\":50.13,\"total\":57.15,\"valueDifference\":0},{\"taxableItems\":[{\"taxType\":\"T1\",\"amount\":3.36,\"subType\":\"V009\",\"rate\":14},{\"taxType\":\"T4\",\"amount\":0.12,\"subType\":\"W010\",\"rate\":0.5}],\"internalCode\":\"aa000002\",\"description\":\"كريم\",\"itemType\":\"EGS\",\"itemCode\":\"EG-123456789-77\",\"unitType\":\"EA\",\"quantity\":2,\"unitPrice\":12.5,\"netSale\":24,\"totalSale\":25,\"total\":27.48,\"valueDifference\":0,\"commercialDiscountData\":[{\"amount\":1,\"description\":\"خصم\"}]}],\"taxTotals\":[{\"taxType\":\"T1\",\"amount\":10.38},{\"taxType\":\"T4\",\"amount\":0.12}],\"documentType\":{\"receiptType\":\"S\",\"typeVersion\":\"1.2\"},\"totalSales\":75.13,\"totalCommercialDiscount\":1,\"totalItemsDiscount\":0,\"netAmount\":74.13,\"feesAmount\":0,\"totalAmount\":84.63,\"paymentMethod\":\"C\",\"adjustment\":0,\"contractor\":{},\"beneficiary\":{}}",
+    "ExportedZip": "eta-receipts-20261218-110000-01.zip",
+    "ExportedAtUtc": "2026-12-18T09:05:00Z",
+    "IsExported": true
+  },
+  {
+    "Uuid": "92e251a8db1b5cfe910e442c099c3cdd7e4e639ef18a06d3989a7dc039857711",
+    "PreviousUuid": "a7872ca0ccd7efe48a462a604dbee095304ff133d3e58598eabff5adad06ba19",
+    "ReceiptNumber": "D-000042",
+    "DateTimeIssuedUtc": "2026-12-18T09:00:00Z",
+    "TotalAmount": 141.77,
+    "LineCount": 2,
+    "Summary": "2 × بنادول ادفانس، 2 × كريم",
+    "DocumentJson": "{\"header\":{\"dateTimeIssued\":\"2026-12-18T09:00:00Z\",\"receiptNumber\":\"D-000042\",\"uuid\":\"92e251a8db1b5cfe910e442c099c3cdd7e4e639ef18a06d3989a7dc039857711\",\"previousUUID\":\"a7872ca0ccd7efe48a462a604dbee095304ff133d3e58598eabff5adad06ba19\",\"referenceOldUUID\":\"\",\"currency\":\"EGP\",\"exchangeRate\":0},\"seller\":{\"rin\":\"123456789\",\"companyTradeName\":\"صيدلية \\\"تجريبية\\\"\",\"branchCode\":\"0\",\"branchAddress\":{\"country\":\"EG\",\"governate\":\"القاهرة\",\"regionCity\":\"مدينة نصر\",\"street\":\"شارع 9\",\"buildingNumber\":\"5\",\"postalCode\":\"11765\",\"floor\":null,\"room\":null,\"landmark\":null,\"additionalInformation\":\" \"},\"deviceSerialNumber\":\"TEST-POS-1\",\"syndicateLicenseNumber\":\"\",\"activityCode\":\"4772\"},\"buyer\":{\"type\":\"P\",\"name\":\"احمد\",\"paymentNumber\":\"\"},\"itemData\":[{\"taxableItems\":[{\"taxType\":\"T1\",\"amount\":14.04,\"subType\":\"V009\",\"rate\":14}],\"internalCode\":\"aa000001\",\"description\":\"بنادول ادفانس\",\"itemType\":\"GS1\",\"itemCode\":\"6221000000017\",\"unitType\":\"BOX\",\"quantity\":2,\"unitPrice\":50.13,\"netSale\":100.25,\"totalSale\":100.25,\"total\":114.29,\"valueDifference\":0},{\"taxableItems\":[{\"taxType\":\"T1\",\"amount\":3.36,\"subType\":\"V009\",\"rate\":14},{\"taxType\":\"T4\",\"amount\":0.12,\"subType\":\"W010\",\"rate\":0.5}],\"internalCode\":\"aa000002\",\"description\":\"كريم\",\"itemType\":\"EGS\",\"itemCode\":\"EG-123456789-77\",\"unitType\":\"EA\",\"quantity\":2,\"unitPrice\":12.5,\"netSale\":24,\"totalSale\":25,\"total\":27.48,\"valueDifference\":0,\"commercialDiscountData\":[{\"amount\":1,\"description\":\"خصم\"}]}],\"taxTotals\":[{\"taxType\":\"T1\",\"amount\":17.4},{\"taxType\":\"T4\",\"amount\":0.12}],\"documentType\":{\"receiptType\":\"S\",\"typeVersion\":\"1.2\"},\"totalSales\":125.25,\"totalCommercialDiscount\":1,\"totalItemsDiscount\":0,\"netAmount\":124.25,\"feesAmount\":0,\"totalAmount\":141.77,\"paymentMethod\":\"C\",\"adjustment\":0,\"contractor\":{},\"beneficiary\":{}}",
+    "ExportedZip": "",
+    "ExportedAtUtc": "",
+    "IsExported": false
+  },
+  {
+    "Uuid": "4561f09ab0a989db9eaf679ed238e018b657d70aac5756dde90591319c76a6bd",
+    "PreviousUuid": "92e251a8db1b5cfe910e442c099c3cdd7e4e639ef18a06d3989a7dc039857711",
+    "ReceiptNumber": "D-000043",
+    "DateTimeIssuedUtc": "2026-12-18T09:00:00Z",
+    "TotalAmount": 198.91,
+    "LineCount": 2,
+    "Summary": "3 × بنادول ادفانس، 2 × كريم",
+    "DocumentJson": "{\"header\":{\"dateTimeIssued\":\"2026-12-18T09:00:00Z\",\"receiptNumber\":\"D-000043\",\"uuid\":\"4561f09ab0a989db9eaf679ed238e018b657d70aac5756dde90591319c76a6bd\",\"previousUUID\":\"92e251a8db1b5cfe910e442c099c3cdd7e4e639ef18a06d3989a7dc039857711\",\"referenceOldUUID\":\"\",\"currency\":\"EGP\",\"exchangeRate\":0},\"seller\":{\"rin\":\"123456789\",\"companyTradeName\":\"صيدلية \\\"تجريبية\\\"\",\"branchCode\":\"0\",\"branchAddress\":{\"country\":\"EG\",\"governate\":\"القاهرة\",\"regionCity\":\"مدينة نصر\",\"street\":\"شارع 9\",\"buildingNumber\":\"5\",\"postalCode\":\"11765\",\"floor\":null,\"room\":null,\"landmark\":null,\"additionalInformation\":\" \"},\"deviceSerialNumber\":\"TEST-POS-1\",\"syndicateLicenseNumber\":\"\",\"activityCode\":\"4772\"},\"buyer\":{\"type\":\"P\",\"paymentNumber\":\"\"},\"itemData\":[{\"taxableItems\":[{\"taxType\":\"T1\",\"amount\":21.05,\"subType\":\"V009\",\"rate\":14}],\"internalCode\":\"aa000001\",\"description\":\"بنادول ادفانس\",\"itemType\":\"GS1\",\"itemCode\":\"6221000000017\",\"unitType\":\"BOX\",\"quantity\":3,\"unitPrice\":50.13,\"netSale\":150.38,\"totalSale\":150.38,\"total\":171.43,\"valueDifference\":0},{\"taxableItems\":[{\"taxType\":\"T1\",\"amount\":3.36,\"subType\":\"V009\",\"rate\":14},{\"taxType\":\"T4\",\"amount\":0.12,\"subType\":\"W010\",\"rate\":0.5}],\"internalCode\":\"aa000002\",\"description\":\"كريم\",\"itemType\":\"EGS\",\"itemCode\":\"EG-123456789-77\",\"unitType\":\"EA\",\"quantity\":2,\"unitPrice\":12.5,\"netSale\":24,\"totalSale\":25,\"total\":27.48,\"valueDifference\":0,\"commercialDiscountData\":[{\"amount\":1,\"description\":\"خصم\"}]}],\"taxTotals\":[{\"taxType\":\"T1\",\"amount\":24.41},{\"taxType\":\"T4\",\"amount\":0.12}],\"documentType\":{\"receiptType\":\"S\",\"typeVersion\":\"1.2\"},\"totalSales\":175.38,\"totalCommercialDiscount\":1,\"totalItemsDiscount\":0,\"netAmount\":174.38,\"feesAmount\":0,\"totalAmount\":198.91,\"paymentMethod\":\"C\",\"adjustment\":0,\"contractor\":{},\"beneficiary\":{}}",
+    "ExportedZip": "",
+    "ExportedAtUtc": "",
+    "IsExported": false
+  }
+]
