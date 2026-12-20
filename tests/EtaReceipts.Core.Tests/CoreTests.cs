@@ -246,3 +246,20 @@ public class PortalCodesShapeTests
         Assert.Equal(12, pages);
     }
 }
+
+public class AudioConversionTests
+{
+    [Fact]
+    public void ResamplesStereo48kTo16kMonoWav()
+    {
+        var rate = 48000; var secs = 2;
+        var data = new float[rate * secs * 2];
+        for (var i = 0; i < rate * secs; i++) { var v = (float)Math.Sin(2 * Math.PI * 440 * i / rate) * 0.5f; data[2 * i] = v; data[2 * i + 1] = v; }
+        var wav = EtaReceipts.Voice.AudioFile.ToWav16kMono(data, rate, 2);
+        using var r = new NAudio.Wave.WaveFileReader(new MemoryStream(wav));
+        Assert.Equal(16000, r.WaveFormat.SampleRate);
+        Assert.Equal(1, r.WaveFormat.Channels);
+        Assert.Equal(16, r.WaveFormat.BitsPerSample);
+        Assert.InRange(r.TotalTime.TotalSeconds, 1.95, 2.05);
+    }
+}

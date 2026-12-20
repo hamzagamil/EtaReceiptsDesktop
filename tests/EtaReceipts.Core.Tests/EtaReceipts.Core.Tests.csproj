@@ -11,5 +11,6 @@
   <ItemGroup>
     <ProjectReference Include="../../src/EtaReceipts.Core/EtaReceipts.Core.csproj" />
     <ProjectReference Include="../../src/EtaReceipts.Uploader/EtaReceipts.Uploader.csproj" />
+    <ProjectReference Include="../../src/EtaReceipts.Voice/EtaReceipts.Voice.csproj" />
   </ItemGroup>
 </Project>

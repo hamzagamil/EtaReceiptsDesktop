@@ -8,6 +8,7 @@ public interface IUi
     Task CopyAsync(string text);
     Task<string?> PickFolderAsync(string? start);
     void OpenFolder(string path);
+    Task<string?> PickAudioFileAsync();
 }
 
 public static class Num

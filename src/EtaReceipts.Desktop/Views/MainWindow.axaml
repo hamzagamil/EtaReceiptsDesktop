@@ -203,7 +203,10 @@
             <TextBlock Classes="warn" Text="{Binding Message}"/>
 
             <TextBlock Classes="h" Text="بالصوت" Margin="0,8,0,0"/>
-            <Button Content="{Binding RecordButtonText}" Command="{Binding ToggleRecordCommand}" IsEnabled="{Binding !VoiceBusy}" HorizontalAlignment="Left"/>
+            <StackPanel Orientation="Horizontal">
+              <Button Content="{Binding RecordButtonText}" Command="{Binding ToggleRecordCommand}" IsEnabled="{Binding !VoiceBusy}"/>
+              <Button Content="ارفع ملف صوت (ogg، mp3، m4a، wav…)" Command="{Binding UploadAudioCommand}" IsEnabled="{Binding !VoiceBusy}"/>
+            </StackPanel>
             <TextBox Text="{Binding Transcript}" AcceptsReturn="True" TextWrapping="Wrap" Height="70" Watermark="الكلام اللي اتسمع بيظهر هنا، وتقدر تكتب أو تعدّل بإيدك"/>
             <Button Content="حلّل الكلام وضيف" Command="{Binding ApplyTranscriptCommand}" HorizontalAlignment="Left"/>
             <TextBlock Classes="warn" Text="{Binding VoiceProblems}"/>

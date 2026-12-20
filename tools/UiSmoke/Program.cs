@@ -92,4 +92,5 @@ sealed class NoUi : IUi
     public Task CopyAsync(string text) => Task.CompletedTask;
     public Task<string?> PickFolderAsync(string? start) => Task.FromResult<string?>(null);
     public void OpenFolder(string path) { }
+    public Task<string?> PickAudioFileAsync() => Task.FromResult<string?>(null);
 }

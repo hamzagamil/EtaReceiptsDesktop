@@ -26,6 +26,21 @@ public sealed class WindowUi(Window window) : IUi
         return r.Count > 0 ? r[0].TryGetLocalPath() : null;
     }
 
+    public async Task<string?> PickAudioFileAsync()
+    {
+        var r = await window.StorageProvider.OpenFilePickerAsync(new FilePickerOpenOptions
+        {
+            Title = "اختار ملف صوت",
+            AllowMultiple = false,
+            FileTypeFilter =
+            [
+                new FilePickerFileType("ملفات صوت") { Patterns = EtaReceipts.Voice.AudioFile.Extensions.Select(e => "*." + e).ToArray() },
+                FilePickerFileTypes.All,
+            ],
+        });
+        return r.Count > 0 ? r[0].TryGetLocalPath() : null;
+    }
+
     public void OpenFolder(string path)
     {
         try { System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo { FileName = path, UseShellExecute = true }); }

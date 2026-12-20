@@ -24,7 +24,7 @@ public partial class MainViewModel : ObservableObject
         ExportPage = new ExportViewModel(book, ui, () => ReceiptsPage.Refresh());
         ItemsPage = new ItemsViewModel(book);
         var stt = new SpeechToText(Path.Combine(book.Store.Folder, "models"));
-        NewReceiptPage = new NewReceiptViewModel(book, stt, () => { ReceiptsPage.Refresh(); ExportPage.Refresh(); });
+        NewReceiptPage = new NewReceiptViewModel(book, stt, ui, () => { ReceiptsPage.Refresh(); ExportPage.Refresh(); });
         SettingsPage = new SettingsViewModel(book, ui, stt, () => { ItemsPage.Refresh(); NewReceiptPage.Refresh(); });
         ItemsPage.Changed = NewReceiptPage.Refresh;
         ExportPage.ItemsChanged = () => { ItemsPage.Refresh(); NewReceiptPage.Refresh(); };

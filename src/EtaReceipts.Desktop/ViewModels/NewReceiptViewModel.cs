@@ -37,6 +37,7 @@ public partial class NewReceiptViewModel : ObservableObject
     private readonly Action _issued;
     private readonly SpeechToText _stt;
     private readonly MicRecorder _mic = new();
+    private readonly IUi _ui;
 
     public ObservableCollection<PickRow> Matches { get; } = [];
     public ObservableCollection<DraftLine> Lines { get; } = [];
@@ -64,9 +65,9 @@ public partial class NewReceiptViewModel : ObservableObject
     [ObservableProperty] private string _recordButtonText = "ابدأ التسجيل";
     [ObservableProperty] private bool _voiceBusy;
 
-    public NewReceiptViewModel(ReceiptBook book, SpeechToText stt, Action issued)
+    public NewReceiptViewModel(ReceiptBook book, SpeechToText stt, IUi ui, Action issued)
     {
-        _book = book; _stt = stt; _issued = issued;
+        _book = book; _stt = stt; _ui = ui; _issued = issued;
         _payment = Payments[0];
         Refresh();
     }
@@ -222,10 +223,32 @@ public partial class NewReceiptViewModel : ObservableObject
             return;
         }
         RecordButtonText = "ابدأ التسجيل";
+        await TranscribeAndApply(async () => await _mic.StopAsync());
+    }
+
+    /// <summary>ملف صوت جاهز (فويس واتساب ogg، أو mp3، m4a، wav...) بيعدي على نفس الخطوات.</summary>
+    [RelayCommand]
+    private async Task UploadAudio()
+    {
+        VoiceProblems = "";
+        if (_mic.IsRecording) { VoiceProblems = "وقّف التسجيل الأول."; return; }
+        if (!_stt.HasModel(Model)) { VoiceProblems = "موديل الصوت مش متنزل. نزّله من تبويب الإعدادات (مرة واحدة)."; return; }
+        var path = await _ui.PickAudioFileAsync();
+        if (path is null) return;
+        await TranscribeAndApply(() =>
+        {
+            VoiceNotes = $"بقرا {Path.GetFileName(path)}…";
+            return Task.Run(() => AudioFile.ToWhisperWav(path));
+        });
+    }
+
+    private async Task TranscribeAndApply(Func<Task<byte[]>> getWav)
+    {
         VoiceBusy = true;
         try
         {
-            var wav = await _mic.StopAsync();
+            var wav = await getWav();
+            if (wav.Length < 16000) { VoiceProblems = "الصوت قصير أوي أو فاضي."; VoiceNotes = ""; return; }
             VoiceNotes = "بحوّل الكلام لنص…";
             var prompt = string.Join("، ", _book.Items.Select(i => i.Name).Take(40));
             if (prompt.Length > 600) prompt = prompt[..600];
