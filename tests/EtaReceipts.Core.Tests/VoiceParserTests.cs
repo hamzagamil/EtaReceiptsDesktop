@@ -75,7 +75,7 @@ public class VoiceParserTests(ITestOutputHelper output)
         var r = P("علبتين بنادول اكسترا وكابريس");
         Assert.Equal(2m, r.Lines[0].Quantity);
         Assert.Null(r.Lines[0].UnitPrice);
-        Assert.Contains(r.Problems, p => p.Contains("السعر ناقص"));
+        Assert.Contains(r.Problems, p => p.Contains("اتضاف من غير سعر"));
         Assert.Equal(108m, r.Lines[1].UnitPrice);
         Assert.Contains(r.Notes, n => n.Contains("خدت سعر القايمة"));
         Assert.Single(r.Ready);
@@ -119,5 +119,53 @@ public class VoiceParserTests(ITestOutputHelper output)
         var r = P("اتنين الكابرس بمية وتمنية");
         Assert.Equal("6221000000034", r.Lines[0].Item.ItemCode);
         Assert.Equal(108m, r.Lines[0].UnitPrice);
+    }
+}
+
+public class VoiceParserPharmacyTests(ITestOutputHelper output)
+{
+    private static readonly List<CatalogItem> Catalog =
+    [
+        new() { Name = "دواء دوسباتلين ريتارد 200 مجم", ItemType = "GS1", ItemCode = "10", UnitPrice = 0, Taxes = [] },
+        new() { Name = "لاري برو 20 اقراص استحلاب كأقراص مطهرة ومعالجة لـ التهابات الفم والحلق واللوزتين 1 عدد", ItemType = "GS1", ItemCode = "11", UnitPrice = 0, Taxes = [] },
+        new() { Name = "أدوية، فيوسيكورت كريم 20جم 25 % (س.ج2)", ItemType = "GS1", ItemCode = "12", UnitPrice = 0, Taxes = [] },
+    ];
+
+    private VoiceResult P(string s)
+    {
+        var r = VoiceParser.Parse(s, Catalog);
+        output.WriteLine(s + " → " + r.Normalized);
+        output.WriteLine($"  customer={r.CustomerName} mobile={r.CustomerMobile}");
+        foreach (var l in r.Lines) output.WriteLine($"  {l.Item.Name} x{l.Quantity} @ {l.UnitPrice}");
+        foreach (var p in r.Problems) output.WriteLine("  ! " + p);
+        foreach (var n in r.Notes) output.WriteLine("  - " + n);
+        return r;
+    }
+
+    [Fact]
+    public void CustomerNameUnitWordsAndPriceAfterThem()
+    {
+        var r = P("اسم العميل احمد هشام، اسم الدوا دوسباتلين ريتارد 200 مجم اقراص سعر 22، ولاري برو 20 اقراص بسعر خمسين جنيه");
+        Assert.Equal("احمد هشام", r.CustomerName);
+        Assert.Equal(2, r.Lines.Count);
+        Assert.Equal("10", r.Lines[0].Item.ItemCode);
+        Assert.Equal(1m, r.Lines[0].Quantity);
+        Assert.Equal(22m, r.Lines[0].UnitPrice);
+        Assert.Equal("11", r.Lines[1].Item.ItemCode);
+        Assert.Equal(50m, r.Lines[1].UnitPrice);
+        Assert.DoesNotContain(r.Problems, p => p.Contains("ما عرفتش"));
+    }
+
+    [Fact]
+    public void MissingPriceStillReturnsLineAndPhoneIsRead()
+    {
+        var r = P("العميل منى، موبايل 0100 123 4567، علبتين دوسباتلين ريتارد، وفيوسيكورت كريم بتلاتين");
+        Assert.Equal("منى", r.CustomerName);
+        Assert.Equal("01001234567", r.CustomerMobile);
+        Assert.Equal(2, r.Lines.Count);
+        Assert.Equal(2m, r.Lines[0].Quantity);
+        Assert.Null(r.Lines[0].UnitPrice);
+        Assert.Contains(r.Problems, p => p.Contains("اتضاف من غير سعر"));
+        Assert.Equal(30m, r.Lines[1].UnitPrice);
     }
 }

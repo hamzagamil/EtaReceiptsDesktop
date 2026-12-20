@@ -8,6 +8,10 @@ public sealed record VoiceLine(CatalogItem Item, decimal Quantity, decimal? Unit
 
 public sealed record VoiceResult(List<VoiceLine> Lines, List<string> Problems, List<string> Notes, string Normalized)
 {
+    /// <summary>اسم العميل لو اتقال ("اسم العميل احمد هشام").</summary>
+    public string? CustomerName { get; set; }
+    /// <summary>موبايل العميل لو اتقال ("موبايل 01001234567").</summary>
+    public string? CustomerMobile { get; set; }
     /// <summary>السطور اللي كاملة (فيها سعر) وتنفع تتضاف على طول.</summary>
     public IEnumerable<VoiceLine> Ready => Lines.Where(l => l.UnitPrice is > 0);
 }
@@ -26,7 +30,10 @@ public sealed record VoiceResult(List<VoiceLine> Lines, List<string> Problems, L
 public static class VoiceParser
 {
     // ===== تطبيع النص =====
-    public static string Normalize(string text)
+    public static string Normalize(string text) => Normalize(text, true);
+
+    /// <summary>fold = false: نفس التقطيع بالظبط بس من غير تغيير الحروف (أ/ة/ى)، عشان الأسماء تتكتب زي ما اتقالت.</summary>
+    public static string Normalize(string text, bool fold)
     {
         var sb = new StringBuilder(text.Length + 8);
         foreach (var c0 in text)
@@ -35,11 +42,11 @@ public static class VoiceParser
             if (c is >= '\u064B' and <= '\u0652' || c == '\u0640' || c == '\u0670') continue; // تشكيل وتطويل
             c = c switch
             {
-                'أ' or 'إ' or 'آ' or 'ٱ' => 'ا',
-                'ة' => 'ه',
-                'ى' => 'ي',
-                'ؤ' => 'و',
-                'ئ' => 'ي',
+                'أ' or 'إ' or 'آ' or 'ٱ' when fold => 'ا',
+                'ة' when fold => 'ه',
+                'ى' when fold => 'ي',
+                'ؤ' when fold => 'و',
+                'ئ' when fold => 'ي',
                 >= '٠' and <= '٩' => (char)('0' + (c - '٠')),
                 >= '۰' and <= '۹' => (char)('0' + (c - '۰')),
                 '٫' => '.',
@@ -151,7 +158,7 @@ public static class VoiceParser
     private static readonly HashSet<string> UnitNouns = new(new[]
     {
         "علبه", "علب", "شريط", "شرايط", "كيس", "اكياس", "قطعه", "قطع", "حبه", "حبايه", "حبات", "ازازه", "قزازه", "زجاجه", "ازايز",
-        "كرتونه", "كراتين", "عبوه", "عبوات", "برطمان", "برطمانات", "كوبايه", "باكو", "بواكي", "صندوق", "كيلو", "نص", "امبول", "امبولات", "حقنه", "حقن",
+        "كرتونه", "كراتين", "عبوه", "عبوات", "اقراص", "قرص", "حبوب", "كبسول", "كبسوله", "كبسولات", "لبوس", "اكياس", "فوار", "برطمان", "برطمانات", "كوبايه", "باكو", "بواكي", "صندوق", "كيلو", "نص", "امبول", "امبولات", "حقنه", "حقن",
     }.Select(Normalize));
 
     private static readonly HashSet<string> UnitDuals = new(new[]
@@ -167,6 +174,7 @@ public static class VoiceParser
         "و", "كمان", "عايز", "عاوز", "عايزين", "هات", "هاتلي", "ادي", "اديني", "اديله", "لو", "سمحت", "من", "ده", "دي", "دول", "بتاع", "بتاعه",
         "يا", "فيه", "في", "على", "علي", "مع", "بس", "خلاص", "تمام", "اوك", "يعني", "حاجه", "حاجات", "الف", "شكرا", "ايصال", "فاتوره", "اكتب",
         "حط", "ضيف", "زود", "الاجمالي", "المجموع", "كل", "واحده", "اللي", "ال", "ـ", "|", "بقي", "بقى", "برضه", "تاني", "كده", "انا", "احنا", "هو", "هي",
+        "اسم", "الاسم", "دوا", "الدوا", "دواء", "الدواء", "صنف", "الصنف", "منتج", "المنتج", "الادويه", "ادويه", "والدوا", "والصنف",
     }.Select(Normalize));
 
     // كلمات في أسماء الأصناف ما بتميزش الصنف (وحدات وأوزان)
@@ -174,9 +182,13 @@ public static class VoiceParser
     {
         "ملج", "مجم", "مج", "مل", "جم", "جرام", "كجم", "اقراص", "قرص", "كبسول", "كبسولات", "شريط", "علبه", "صندوق", "مربع", "محلي", "مستورد",
         "tab", "tabs", "cap", "caps", "mg", "ml", "box", "x", "سم", "لتر", "شراب", "اكياس", "كيس", "اقراص", "فوار", "اقراص", "حقن",
+        "دواء", "دوا", "ادويه", "ادوية", "عدد", "استحلاب",
     }.Select(Normalize));
 
-    private sealed record ItemKey(CatalogItem Item, string[] Tokens);
+    private sealed record ItemKey(CatalogItem Item, string[] Tokens, HashSet<string> All);
+
+    /// <summary>كل كلمات اسم الصنف (أرقام ووحدات كمان)، عشان "200 مجم" اللي بتتقال بعد الاسم تبقى جزء منه.</summary>
+    private static HashSet<string> AllTokens(string name) => new(Normalize(name).Split(' ', StringSplitOptions.RemoveEmptyEntries).Where(t => t != "|").Select(StripAl));
 
     private static string StripAl(string t) =>
         t.StartsWith("ال", StringComparison.Ordinal) && t.Length > 4 ? t[2..] : t;
@@ -191,11 +203,12 @@ public static class VoiceParser
         foreach (var i in items)
         {
             var k = KeyTokens(i.Name);
-            if (k.Length > 0) keys.Add(new ItemKey(i, k));
+            var all = AllTokens(i.Name);
+            if (k.Length > 0) keys.Add(new ItemKey(i, k, all));
             foreach (var alias in (i.VoiceAliases ?? "").Split(new[] { '،', ',' }, StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))
             {
                 var a = Normalize(alias).Split(' ', StringSplitOptions.RemoveEmptyEntries).Select(StripAl).Take(3).ToArray();
-                if (a.Length > 0) keys.Add(new ItemKey(i, a));
+                if (a.Length > 0) keys.Add(new ItemKey(i, a, all));
             }
         }
         return keys;
@@ -249,6 +262,9 @@ public static class VoiceParser
         var tokens = norm.Split(' ', StringSplitOptions.RemoveEmptyEntries);
         var keys = Keys(catalog);
         var els = new List<El>();
+        string? customer = null, mobile = null;
+        var shown = Normalize(text, false).Split(' ', StringSplitOptions.RemoveEmptyEntries);
+        if (shown.Length != tokens.Length) shown = tokens;
 
         var i = 0;
         while (i < tokens.Length)
@@ -256,13 +272,46 @@ public static class VoiceParser
             var t = tokens[i];
             if (t == "|") { els.Add(new SepEl(i, i)); i++; continue; }
 
+            // "اسم العميل احمد هشام" → خانة اسم العميل، مش صنف
+            if (CustomerWords.Contains(t))
+            {
+                var j = i + 1;
+                var name = new List<string>();
+                while (j < tokens.Length && name.Count < 4)
+                {
+                    var w = tokens[j];
+                    if (w == "|" || NameStops.Contains(w) || w.Any(char.IsAsciiDigit) || TryNumberWord(w, out _, out _, out _, out _) || BestItem(tokens, j, keys) is not null) break;
+                    name.Add(shown[j]);
+                    j++;
+                }
+                if (name.Count > 0) customer = string.Join(' ', name);
+                i = j;
+                continue;
+            }
+            // "موبايل 010 ..." أو بالأرقام كلمة كلمة
+            if (PhoneWords.Contains(t))
+            {
+                var j = i + 1;
+                var digits = new StringBuilder();
+                while (j < tokens.Length)
+                {
+                    var w = tokens[j];
+                    if (w.All(char.IsAsciiDigit)) { digits.Append(w); j++; continue; }
+                    if (DigitWords.TryGetValue(StripPrefix(w), out var dw) || DigitWords.TryGetValue(w, out dw)) { digits.Append(dw); j++; continue; }
+                    if (w is "و" or "رقم") { j++; continue; }
+                    break;
+                }
+                if (digits.Length >= 7) { mobile = digits.ToString(); i = j; continue; }
+            }
+
             // صنف؟ (بنجرب قبل الأرقام، عشان اسم زي "سبع" ممكن يبقى صنف)
             var best = BestItem(tokens, i, keys);
             if (best is not null)
             {
-                var (len, matches) = best.Value;
+                var (len, score, matches) = best.Value;
                 var items = matches.Select(m => m.Item).Distinct().ToList();
-                var full = matches.Where(m => m.Tokens.Length == len).Select(m => m.Item).Distinct().ToList();
+                // الاسم اتقال كامل (كل الكلمات المميزة) = أولى من صنف اسمه أطول
+                var full = matches.Where(m => m.Tokens.Length == score).Select(m => m.Item).Distinct().ToList();
                 if (full.Count == 1) els.Add(new ItemEl(i, i + len - 1, full[0], []));
                 else if (items.Count == 1) els.Add(new ItemEl(i, i + len - 1, items[0], []));
                 else els.Add(new AmbiguousEl(i, i + len - 1, string.Join(' ', tokens[i..(i + len)]), full.Count > 1 ? full : items));
@@ -329,8 +378,22 @@ public static class VoiceParser
             i++;
         }
 
-        return Assign(els, norm);
+        var result = Assign(els, norm);
+        result.CustomerName = customer;
+        result.CustomerMobile = mobile;
+        if (customer is not null) result.Notes.Insert(0, $"اسم العميل: {customer}");
+        if (mobile is not null) result.Notes.Insert(0, $"موبايل العميل: {mobile}");
+        return result;
     }
+
+    private static readonly HashSet<string> CustomerWords = new(new[] { "العميل", "عميل", "للعميل", "الزبون", "زبون", "للزبون", "الزبونه", "العميله", "باسم" }.Select(Normalize));
+    private static readonly HashSet<string> NameStops = new(new[] { "اسم", "دوا", "الدوا", "دواء", "صنف", "الصنف", "موبايل", "الموبايل", "رقم", "تليفون", "و", "عايز", "عاوز", "هات", "الطلب", "طلب", "طلبات", "عنده", "عايزه" }.Select(Normalize));
+    private static readonly HashSet<string> PhoneWords = new(new[] { "موبايل", "الموبايل", "موبايله", "تليفون", "التليفون", "رقمه", "رقم", "تلفون", "فون" }.Select(Normalize));
+    private static readonly Dictionary<string, string> DigitWords = new()
+    {
+        [Normalize("صفر")] = "0", [Normalize("واحد")] = "1", [Normalize("اتنين")] = "2", [Normalize("تلاته")] = "3", [Normalize("اربعه")] = "4",
+        [Normalize("خمسه")] = "5", [Normalize("سته")] = "6", [Normalize("سبعه")] = "7", [Normalize("تمانيه")] = "8", [Normalize("تسعه")] = "9",
+    };
 
     private static string StripPrefix(string t)
     {
@@ -338,23 +401,35 @@ public static class VoiceParser
         return t;
     }
 
-    /// <summary>أطول تطابق لصنف يبدأ عند الكلمة دي.</summary>
-    private static (int Len, List<ItemKey> Matches)? BestItem(string[] tokens, int at, List<ItemKey> keys)
+    /// <summary>
+    /// أحسن تطابق لصنف يبدأ عند الكلمة دي. بيعدّي على الكلمات اللي جوه اسم الصنف (زي "200 مجم" أو "20 اقراص")
+    /// عشان ما تتحسبش كمية أو صنف جديد. Len = عدد الكلمات اللي اتاكلت، والترتيب بعدد كلمات الاسم المميزة اللي اتطابقت.
+    /// </summary>
+    private static (int Len, int Score, List<ItemKey> Matches)? BestItem(string[] tokens, int at, List<ItemKey> keys)
     {
         if (tokens[at] == "|" || Fillers.Contains(tokens[at])) return null;
+        var bestScore = 0;
         var bestLen = 0;
         var best = new List<ItemKey>();
         foreach (var k in keys)
         {
-            var n = 0;
-            while (n < k.Tokens.Length && at + n < tokens.Length && tokens[at + n] != "|" && Similar(tokens[at + n], k.Tokens[n])) n++;
-            if (n == 0) continue;
+            var n = 0; var j = at;
+            if (!Similar(tokens[j], k.Tokens[0])) continue;
+            while (j < tokens.Length && tokens[j] != "|")
+            {
+                if (n < k.Tokens.Length && Similar(tokens[j], k.Tokens[n])) { n++; j++; continue; }
+                var bare = StripAl(StripPrefix(tokens[j]));
+                if (k.All.Contains(tokens[j]) || k.All.Contains(bare)) { j++; continue; }
+                break;
+            }
             // الكلمة الأولى لوحدها لازم تبقى مميزة (3 حروف على الأقل) أو الاسم كله كلمة واحدة
             if (n == 1 && k.Tokens[0].Length < 3 && k.Tokens.Length > 1) continue;
-            if (n > bestLen) { bestLen = n; best = [k]; }
-            else if (n == bestLen) best.Add(k);
+            var len = j - at;
+            if (n > bestScore || (n == bestScore && len > bestLen)) { bestScore = n; bestLen = len; best = [k]; }
+            else if (n == bestScore && len == bestLen) best.Add(k);
         }
-        return bestLen == 0 ? null : (bestLen, best);
+        if (bestScore == 0) return null;
+        return (bestLen, bestScore, best);
     }
 
     private sealed class Draft(CatalogItem? item, string heard)
@@ -455,7 +530,7 @@ public static class VoiceParser
             if (!priceSaid)
             {
                 if (item.UnitPrice > 0) { price = item.UnitPrice; notes.Add($"{item.Name}: السعر ما اتقالش، خدت سعر القايمة {Show(item.UnitPrice)}."); }
-                else problems.Add($"{item.Name}: السعر ناقص (ما اتقالش ومش متسجل في القايمة). السطر ما اتضافش.");
+                else problems.Add($"{item.Name}: السعر ما اتقالش ومش متسجل. اتضاف من غير سعر، اكتب سعره.");
             }
             if (price is <= 0 && priceSaid) problems.Add($"{item.Name}: السعر صفر. السطر ما اتضافش.");
             if (item.Taxes.Count > 0 && priceSaid) notes.Add($"{item.Name}: عليه ضريبة، والسعر اللي اتقال اتحسب قبل الضريبة.");

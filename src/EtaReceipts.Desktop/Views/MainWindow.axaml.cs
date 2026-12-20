@@ -6,7 +6,15 @@ namespace EtaReceipts.Desktop.Views;
 
 public partial class MainWindow : Window
 {
-    public MainWindow() => InitializeComponent();
+    public MainWindow()
+    {
+        InitializeComponent();
+        DataContextChanged += (_, _) =>
+        {
+            if (DataContext is MainViewModel vm)
+                vm.NewReceiptPage.FocusPriceRequested += () => Avalonia.Threading.Dispatcher.UIThread.Post(() => this.FindControl<TextBox>("PriceBox")?.Focus());
+        };
+    }
 }
 
 public sealed class WindowUi(Window window) : IUi

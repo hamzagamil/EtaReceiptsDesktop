@@ -14,7 +14,8 @@ public sealed class DraftLine(CatalogItem item, decimal qty, decimal discount, d
     public decimal UnitPrice { get; } = unitPrice;
     public string Name => Item.Name;
     public string QtyText => Dec.Strip(Quantity).ToString(System.Globalization.CultureInfo.InvariantCulture) + " " + Item.UnitType;
-    public string PriceText => Num.Show(UnitPrice);
+    public string PriceText => UnitPrice > 0 ? Num.Show(UnitPrice) : "⚠ اكتب السعر";
+    public bool NeedsPrice => UnitPrice <= 0;
     public string DiscountText => Discount > 0 ? "خصم " + Num.Show(Discount) : "";
     public string TotalText => Num.Show(total);
 }
@@ -40,6 +41,8 @@ public partial class NewReceiptViewModel : ObservableObject
     private readonly IUi _ui;
 
     public ObservableCollection<PickRow> Matches { get; } = [];
+    /// <summary>الشباك بيحط المؤشر في خانة السعر لما ده يتنادى.</summary>
+    public event Action? FocusPriceRequested;
     public ObservableCollection<DraftLine> Lines { get; } = [];
     public PaymentChoice[] Payments { get; } = [new(PaymentMethods.Cash, "كاش"), new(PaymentMethods.Visa, "فيزا")];
 
@@ -383,32 +386,44 @@ public partial class NewReceiptViewModel : ObservableObject
         }
     }
 
-    /// <summary>بيحلل النص (اللي اتسمع أو اللي اتكتب بإيدك) ويضيف السطور الكاملة.</summary>
+    /// <summary>
+    /// بيحلل النص (اللي اتسمع أو اللي اتكتب بإيدك) ويضيف السطور، حتى اللي من غير سعر
+    /// (بتتعلّم ⚠ وبيتختار أول واحد فيهم عشان تكتب سعره). اسم وموبايل العميل بيتملوا لو اتقالوا.
+    /// </summary>
     [RelayCommand]
     private void ApplyTranscript()
     {
         if (string.IsNullOrWhiteSpace(Transcript) && VoiceBusy) return;
         if (string.IsNullOrWhiteSpace(Transcript)) { VoiceProblems = "مفيش كلام أحلله."; return; }
         var r = VoiceParser.Parse(Transcript, _book.Items);
+        Log.Info($"Parsed: {r.Lines.Count} lines, {r.Problems.Count} problems");
+        if (!string.IsNullOrWhiteSpace(r.CustomerName)) BuyerName = r.CustomerName;
+        if (!string.IsNullOrWhiteSpace(r.CustomerMobile)) BuyerMobile = r.CustomerMobile;
         var added = 0;
-        foreach (var l in r.Ready)
+        DraftLine? firstMissing = null;
+        foreach (var l in r.Lines)
         {
-            try { Lines.Add(MakeLine(l.Item, l.Quantity, 0, l.UnitPrice!.Value)); added++; }
+            try
+            {
+                var line = MakeLine(l.Item, l.Quantity, 0, l.UnitPrice ?? 0);
+                Lines.Add(line);
+                added++;
+                if (line.NeedsPrice) firstMissing ??= line;
+            }
             catch (Exception e) { r.Problems.Add($"{l.Item.Name}: {e.Message}"); }
         }
-        // سطور ناقصة السعر: نختار الصنف عشان تكتب السعر وتدوس ضيف
-        var missing = r.Lines.FirstOrDefault(l => l.UnitPrice is not > 0);
-        if (missing is not null)
+        if (firstMissing is not null)
         {
-            Search = "";
-            SelectedMatch = Matches.FirstOrDefault(m => m.Item.Id == missing.Item.Id);
-            QuantityText = Dec.Strip(missing.Quantity).ToString(System.Globalization.CultureInfo.InvariantCulture);
+            SelectedLine = firstMissing;
             PriceText = "";
+            Message = $"اكتب سعر «{firstMissing.Name}» في خانة سعر الوحدة ودوس «عدّل السطر المختار».";
+            FocusPriceRequested?.Invoke();
         }
         Recalc();
         VoiceProblems = r.Problems.Count == 0 ? "" : "⚠ " + string.Join("\n⚠ ", r.Problems);
-        VoiceNotes = $"اتضاف {added} سطر من الكلام." + (r.Notes.Count > 0 ? "\n• " + string.Join("\n• ", r.Notes) : "")
-            + (missing is not null ? $"\nاخترتلك «{missing.Item.Name}» تحت: اكتب سعره ودوس ضيف." : "");
+        var missing = Lines.Count(x => x.NeedsPrice);
+        VoiceNotes = $"اتضاف {added} سطر من الكلام" + (missing > 0 ? $"، منهم {missing} محتاجين سعر." : ".")
+            + (r.Notes.Count > 0 ? "\n• " + string.Join("\n• ", r.Notes) : "");
     }
 
     /// <summary>بيصدر الإيصال ويحفظه على الجهاز ده بس. ما بيتبعتش لأي حد غير لما تعمل ZIP وترفعه بنفسك.</summary>
@@ -417,6 +432,14 @@ public partial class NewReceiptViewModel : ObservableObject
     {
         Message = "";
         if (Lines.Count == 0) { Message = "ضيف صنف واحد على الأقل."; return; }
+        var noPrice = Lines.FirstOrDefault(l => l.NeedsPrice);
+        if (noPrice is not null)
+        {
+            SelectedLine = noPrice; PriceText = "";
+            Message = $"«{noPrice.Name}» من غير سعر. اكتب سعره ودوس «عدّل السطر المختار» قبل الإصدار.";
+            FocusPriceRequested?.Invoke();
+            return;
+        }
         try
         {
             var buyer = new Buyer(Name: BuyerName, MobileNumber: BuyerMobile);

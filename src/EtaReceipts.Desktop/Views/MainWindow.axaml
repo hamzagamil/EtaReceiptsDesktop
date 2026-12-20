@@ -166,7 +166,8 @@
               <Grid ColumnDefinitions="*,100,90,90,100">
                 <TextBlock Text="{Binding Name}" TextWrapping="Wrap"/>
                 <TextBlock Grid.Column="1" Text="{Binding QtyText}"/>
-                <TextBlock Grid.Column="2" Text="{Binding PriceText}"/>
+                <TextBlock Grid.Column="2" Text="{Binding PriceText}" Foreground="#B3261E" IsVisible="{Binding NeedsPrice}"/>
+                <TextBlock Grid.Column="2" Text="{Binding PriceText}" IsVisible="{Binding !NeedsPrice}"/>
                 <TextBlock Grid.Column="3" Text="{Binding DiscountText}"/>
                 <TextBlock Grid.Column="4" Text="{Binding TotalText}" FontWeight="SemiBold"/>
               </Grid>
@@ -207,7 +208,7 @@
               <TextBlock Text="الكمية" VerticalAlignment="Center" Margin="0,0,6,0"/>
               <TextBox Grid.Column="1" Text="{Binding QuantityText}" MinWidth="60" FlowDirection="LeftToRight" Margin="0,0,8,4"/>
               <TextBlock Grid.Column="2" Text="سعر الوحدة" VerticalAlignment="Center" Margin="0,0,6,0"/>
-              <TextBox Grid.Column="3" Text="{Binding PriceText}" MinWidth="70" FlowDirection="LeftToRight" Margin="0,0,0,4"/>
+              <TextBox x:Name="PriceBox" Grid.Column="3" Text="{Binding PriceText}" MinWidth="70" FlowDirection="LeftToRight" Margin="0,0,0,4"/>
               <TextBlock Grid.Row="1" Text="خصم" VerticalAlignment="Center" Margin="0,0,6,0"/>
               <TextBox Grid.Row="1" Grid.Column="1" Text="{Binding DiscountText}" MinWidth="60" FlowDirection="LeftToRight" Margin="0,0,8,0"/>
             </Grid>

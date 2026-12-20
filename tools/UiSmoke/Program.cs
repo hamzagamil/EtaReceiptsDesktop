@@ -64,10 +64,19 @@ nr.Search = "تجريبي"; nr.SelectedMatch = nr.Matches[0]; nr.QuantityText = 
 // تعديل السعر في سطر
 nr.SelectedLine = nr.Lines[0]; nr.PriceText = "108"; nr.UpdateLineCommand.Execute(null);
 Console.WriteLine("edited: " + nr.Lines[0].PriceText + " " + nr.Message);
-// الصوت من نص مكتوب
-nr.Transcript = "اتنين كابريس بمية وتمانية، وتلاتة فولتارين بتلاتين";
+// الصوت من نص مكتوب، زي جملة صيدلية حقيقية
+items.NewCommand.Execute(null);
+items.Name = "دواء دوسباتلين ريتارد 200 مجم"; items.ItemType = "GS1"; items.ItemCode = "6221025012345"; items.UnitType = "BOX"; items.PriceText = ""; items.Vat14 = false;
+items.SaveCommand.Execute(null);
+nr.Refresh();
+nr.Transcript = "اسم العميل أحمد هشام، اسم الدوا دوسباتلين ريتارد 200 مجم اقراص، واتنين كابريس بمية وتمانية، وتلاتة فولتارين بتلاتين";
 nr.ApplyTranscriptCommand.Execute(null);
 Console.WriteLine("voice: " + nr.VoiceNotes.Replace('\n', ' ') + " || " + nr.VoiceProblems.Replace('\n', ' '));
+Console.WriteLine("buyer: " + nr.BuyerName + " | msg: " + nr.Message);
+Shot(2, "4a-voice-pharmacy");
+nr.IssueCommand.Execute(null);
+Console.WriteLine("issue blocked: " + nr.Message);
+nr.PriceText = "22"; nr.SavePrice = false; nr.UpdateLineCommand.Execute(null);
 Shot(2, "4-new-receipt");
 await nr.UploadAudioCommand.ExecuteAsync(null);
 Console.WriteLine("upload without model: " + nr.VoiceStatus + " | needModel=" + nr.NeedModel);
