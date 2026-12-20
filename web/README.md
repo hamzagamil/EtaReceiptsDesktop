@@ -34,7 +34,8 @@
   ووقت الإصدار ما ينفعش يبقى في المستقبل). كود اترفض = الإيصال بيقف ويستناك (المصلحة مش بتبعت سبب الرفض في الـAPI).
 - [x] «إرسال للمصلحة» (صفحة ZIP والرفع): الإيصالات بتتبعت مباشرة بالـe-Receipt API كنقطة بيع (worker/eta-receipts.ts، src/core/submission.ts)،
   بالترتيب على دفعات، وكل إيصال بيتابَع لحد Valid أو Invalid بأسباب المصلحة (كل نص ساعة وبزرار «حدّث الحالة»)، و«ابعته تاني» للي اترفض.
-  بيستخدم حساب الـERP (ETA_CLIENT_ID و ETA_CLIENT_SECRET) بسيريال الجهاز، ولو المصلحة رفضته: Worker secrets لنقطة البيع ETA_POS_CLIENT_ID و ETA_POS_CLIENT_SECRET و ETA_POS_PRESHARED_KEY (اختياري ETA_POS_OS_VERSION و ETA_POS_MODEL_FRAMEWORK)،
+  حساب الـERP (ETA_CLIENT_ID و ETA_CLIENT_SECRET) بسيريال الجهاز كفاية: اتجرب على المصلحة الحقيقية في 20 ديسمبر 2026 والإيصالات اتقبلت (Valid).
+  بيانات نقطة البيع اختيارية، لو حبيت تستخدمها بدل الـERP: ETA_POS_CLIENT_ID و ETA_POS_CLIENT_SECRET و ETA_POS_PRESHARED_KEY (اختياري ETA_POS_OS_VERSION و ETA_POS_MODEL_FRAMEWORK)،
   والسيريال من الإعدادات. الـZIP فاضل بديل.
 - [ ] المرحلة 4: الصوت بـWorkers AI (Whisper). (النشر وCloudflare Access خلصوا.)
 
@@ -60,7 +61,7 @@ Access نفسه بيوقف أي طلب قبل ما يوصل للـWorker، وا�
 ```
 npx cf workers secrets update ETA_CLIENT_ID --worker eta-receipts --type secret_text --text "<client id>"
 npx cf workers secrets update ETA_CLIENT_SECRET --worker eta-receipts --type secret_text --text "<client secret>"
-# نقطة البيع (للإرسال المباشر، بس لو المصلحة رفضت الإرسال بحساب الـERP)
+# اختياري: نقطة البيع (الإرسال المباشر شغال بحساب الـERP من غيرها)
 npx cf workers secrets update ETA_POS_CLIENT_ID --worker eta-receipts --type secret_text --text "<pos client id>"
 npx cf workers secrets update ETA_POS_CLIENT_SECRET --worker eta-receipts --type secret_text --text "<pos client secret>"
 npx cf workers secrets update ETA_POS_PRESHARED_KEY --worker eta-receipts --type secret_text --text "<pre-shared key>"
