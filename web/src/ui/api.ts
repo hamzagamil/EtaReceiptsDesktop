@@ -55,6 +55,7 @@ export const api = {
   gpc: (q: string) => call<{ results: GpcCode[]; tried: string[] }>("GET", `/codes/gpc?q=${encodeURIComponent(q)}`),
   requestCode: (itemId: string, request: EgsRequestInput) => call<{ ok: true; sent: unknown; response: string }>("POST", "/codes/requests", { itemId, request }),
   mergeItem: (id: string, target: string) => call<CatalogItem>("POST", `/items/${encodeURIComponent(id)}/merge-into/${encodeURIComponent(target)}`),
+  unlinkItem: (id: string, code: string) => call<{ item: CatalogItem; restored: CatalogItem }>("POST", `/items/${encodeURIComponent(id)}/unlink`, { code }),
 
   issue: (body: {
     lines: { itemId: string; quantity: string; unitPrice?: string | null; discount?: string | null }[];
