@@ -1,7 +1,6 @@
 using System.Diagnostics;
 using System.Text;
 using Concentus;
-using Concentus.Oggfile;
 using NAudio.Wave;
 using NAudio.Wave.SampleProviders;
 using NVorbis;
@@ -105,38 +104,90 @@ public static class AudioFile
         return null;
     }
 
-    private static (float[], int, int) DecodeOpus(string path, int channels, CancellationToken ct)
+    /// <summary>
+    /// قراءة ogg/opus من غير Concentus.Oggfile (اللي كان بيعلّق أو بيرمي خطأ مع فويس الواتساب):
+    /// بنقرا صفحات Ogg بنفسنا، ونطلع الـpackets، ونفك كل واحد بـOpus عند 48kHz وبحجم أقصى 120ms (5760 عينة)،
+    /// ونشيل الـpre-skip. لو packet واحد بايظ بنتخطاه بدل ما نوقف الملف كله.
+    /// </summary>
+    private static (float[], int, int) DecodeOpus(string path, int channelsHint, CancellationToken ct)
     {
-        channels = Math.Clamp(channels, 1, 2);
+        var packets = OggPackets(File.ReadAllBytes(path)).ToList();
+        if (packets.Count < 2 || !Encoding.ASCII.GetString(packets[0], 0, Math.Min(8, packets[0].Length)).StartsWith("OpusHead", StringComparison.Ordinal))
+            throw new InvalidOperationException("مش ملف ogg/opus سليم");
+        var head = packets[0];
+        var channels = Math.Clamp((int)head[9], 1, 2);
+        var preSkip = head.Length >= 12 ? BitConverter.ToUInt16(head, 10) : 0;
         OpusCodecFactory.AttemptToUseNativeLibrary = false;
         var decoder = OpusCodecFactory.CreateDecoder(48000, channels, null);
-        using var fs = File.OpenRead(path);
-        var ogg = new OpusOggReadStream(decoder, fs);
-        var all = new List<float>();
-        // حماية من اللف للأبد: المكتبة ممكن تفضل تقول فيه packets وهي مش بتطلّع حاجة لو الملف فيه حاجة غريبة
-        var emptyInARow = 0;
-        var maxSamples = 48000L * channels * 60 * 30; // نص ساعة صوت كحد أقصى
-        long lastPos = -1; var samePos = 0;
-        while (ogg.HasNextPacket)
+        const int maxFrame = 5760; // 120ms عند 48kHz
+        var buf = new float[maxFrame * channels];
+        var all = new List<float>(48000 * channels * 10);
+        int ok = 0, bad = 0;
+        string? firstError = null;
+        // packet 0 = OpusHead، packet 1 = OpusTags
+        foreach (var pkt in packets.Skip(2))
         {
             ct.ThrowIfCancellationRequested();
-            var pcm = ogg.DecodeNextPacket();
-            if (pcm is null || pcm.Length == 0)
+            if (pkt.Length == 0) continue;
+            try
             {
-                if (++emptyInARow > 200) throw new InvalidOperationException("ملف opus ما بيطلّعش صوت" + (ogg.LastError is { Length: > 0 } le ? ": " + le : ""));
+                var n = decoder.Decode(pkt, buf.AsSpan(), maxFrame, false);
+                if (n > 0) { all.AddRange(buf.AsSpan(0, n * channels).ToArray()); ok++; }
             }
-            else
-            {
-                emptyInARow = 0;
-                foreach (var s in pcm) all.Add(s / 32768f);
-                if (all.Count > maxSamples) throw new InvalidOperationException("الملف أطول من نص ساعة");
-            }
-            var pos = ogg.PagePosition;
-            if (pos == lastPos) { if (++samePos > 5000) throw new InvalidOperationException("قراءة ملف opus واقفة في نفس المكان"); }
-            else { lastPos = pos; samePos = 0; }
+            catch (Exception e) { bad++; firstError ??= e.Message; }
         }
-        if (all.Count == 0) throw new InvalidOperationException("ملف opus فاضي" + (ogg.LastError is { Length: > 0 } e ? ": " + e : ""));
-        return (all.ToArray(), 48000, channels);
+        Trace?.Invoke($"Opus packets: {ok} ok, {bad} bad, channels={channels}, preSkip={preSkip}" + (firstError is null ? "" : ", first error: " + firstError));
+        if (ok == 0) throw new InvalidOperationException("ما قدرتش أفك أي جزء من ملف opus" + (firstError is null ? "" : ": " + firstError));
+        if (bad > ok) throw new InvalidOperationException($"أغلب ملف opus بايظ ({bad} من {ok + bad})");
+        var skip = Math.Min(preSkip * channels, all.Count);
+        return (all.Skip(skip).ToArray(), 48000, channels);
+    }
+
+    /// <summary>بيطلّع الـpackets من ملف Ogg (أول bitstream بس).</summary>
+    private static IEnumerable<byte[]> OggPackets(byte[] data)
+    {
+        var pos = 0;
+        var current = new MemoryStream();
+        int? serial = null;
+        while (pos + 27 <= data.Length)
+        {
+            if (data[pos] != 'O' || data[pos + 1] != 'g' || data[pos + 2] != 'g' || data[pos + 3] != 'S')
+            {
+                // دوّر على أول "OggS" بعد كده (لو فيه بايتات زيادة)
+                var next = IndexOfOggS(data, pos + 1);
+                if (next < 0) yield break;
+                pos = next;
+                continue;
+            }
+            var pageSerial = BitConverter.ToInt32(data, pos + 14);
+            int segs = data[pos + 26];
+            if (pos + 27 + segs > data.Length) yield break;
+            var bodyStart = pos + 27 + segs;
+            var body = bodyStart;
+            var mine = serial is null || serial == pageSerial;
+            serial ??= pageSerial;
+            for (var i = 0; i < segs; i++)
+            {
+                int len = data[pos + 27 + i];
+                if (body + len > data.Length) yield break;
+                if (mine) current.Write(data, body, len);
+                body += len;
+                if (len < 255 && mine)
+                {
+                    yield return current.ToArray();
+                    current.SetLength(0);
+                }
+            }
+            pos = body;
+        }
+        if (current.Length > 0) yield return current.ToArray();
+    }
+
+    private static int IndexOfOggS(byte[] d, int from)
+    {
+        for (var i = from; i + 3 < d.Length; i++)
+            if (d[i] == 'O' && d[i + 1] == 'g' && d[i + 2] == 'g' && d[i + 3] == 'S') return i;
+        return -1;
     }
 
     private static (float[], int, int) DecodeVorbis(string path, CancellationToken ct)
