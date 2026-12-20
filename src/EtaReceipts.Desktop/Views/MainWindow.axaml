@@ -1,4 +1,4 @@
-<Window xmlns="https://github.com/avaloniaui"
+﻿<Window xmlns="https://github.com/avaloniaui"
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
         xmlns:vm="using:EtaReceipts.Desktop.ViewModels"
         xmlns:core="using:EtaReceipts.Core"
@@ -131,11 +131,12 @@
         <ListBox Grid.Row="1" ItemsSource="{Binding Rows}" SelectedItem="{Binding Selected}">
           <ListBox.ItemTemplate>
             <DataTemplate x:DataType="vm:ItemRow">
-              <Grid ColumnDefinitions="*,170,110,110">
+              <Grid ColumnDefinitions="*,170,110,110,90">
                 <TextBlock Text="{Binding Name}" TextWrapping="Wrap"/>
                 <TextBlock Grid.Column="1" Text="{Binding Code}" FlowDirection="LeftToRight" HorizontalAlignment="Right"/>
                 <TextBlock Grid.Column="2" Text="{Binding Price}"/>
                 <TextBlock Grid.Column="3" Text="{Binding Tax}"/>
+                <TextBlock Grid.Column="4" Text="{Binding Stock}" FontWeight="SemiBold"/>
               </Grid>
             </DataTemplate>
           </ListBox.ItemTemplate>
@@ -330,6 +331,62 @@
           <TextBlock Classes="ok" Text="{Binding CodesMessage}"/>
         </StackPanel>
       </ScrollViewer>
+    </TabItem>
+    <!-- ===================== المشتريات والمخزون ===================== -->
+    <TabItem Header="المشتريات والمخزون">
+      <Grid DataContext="{Binding PurchasesPage}" x:DataType="vm:PurchasesViewModel" RowDefinitions="Auto,Auto,Auto,*" ColumnDefinitions="*,*" Margin="8">
+        <StackPanel Grid.ColumnSpan="2" Spacing="6">
+          <TextBlock Classes="note" TextWrapping="Wrap" Text="التطبيق بيفتح البوابة، ويروح لصفحة المستندات المستلمة، ويجيب كل الفواتير اللي اتبعتتلك (المشتريات) من التاريخ ده لحد النهارده بكل الصفحات، وبعدين يجيب أصناف كل فاتورة جديدة. الأصناف الجديدة بتتضاف لقايمة الأصناف، والموجودة بيتحدث آخر سعر شراء ليها. سعر البيع والضريبة ما بيتغيروش. قراءة بس، ما بيتعملش أي تعديل على البوابة."/>
+          <StackPanel Orientation="Horizontal" Spacing="8">
+            <Button Content="افتح البوابة" Command="{Binding OpenPortalCommand}" IsEnabled="{Binding !Busy}"/>
+            <Button Content="روح لصفحة المستندات" Command="{Binding OpenReceivedPageCommand}" IsEnabled="{Binding !Busy}"/>
+            <TextBlock Text="من تاريخ" VerticalAlignment="Center"/>
+            <TextBox Text="{Binding FromDateText}" MinWidth="110" FlowDirection="LeftToRight" Watermark="2026-01-01"/>
+            <Button Content="هات الفواتير المستلمة" Command="{Binding FetchCommand}" IsEnabled="{Binding !Busy}" Classes="accent"/>
+            <Button Content="إلغاء" Command="{Binding CancelCommand}" IsVisible="{Binding Busy}"/>
+          </StackPanel>
+          <ProgressBar IsIndeterminate="True" IsVisible="{Binding Busy}" Height="4"/>
+          <TextBlock Classes="ok" Text="{Binding Message}" TextWrapping="Wrap"/>
+        </StackPanel>
+        <TextBlock Grid.Row="1" Classes="h" Text="الفواتير المستلمة" Margin="0,8,0,0"/>
+        <TextBlock Grid.Row="1" Grid.Column="1" Classes="h" Text="المخزون (المستلم ناقص المباع)" Margin="8,8,0,0"/>
+        <TextBlock Grid.Row="2" Classes="note" Text="{Binding Summary}" TextWrapping="Wrap"/>
+        <StackPanel Grid.Row="2" Grid.Column="1" Margin="8,0,0,0">
+          <TextBlock Classes="note" Text="{Binding StockSummary}" TextWrapping="Wrap"/>
+          <CheckBox Content="اللي ليه رصيد بس" IsChecked="{Binding OnlyInStock}"/>
+        </StackPanel>
+        <ListBox Grid.Row="3" ItemsSource="{Binding Invoices}">
+          <ListBox.ItemTemplate>
+            <DataTemplate x:DataType="vm:InvoiceRow">
+              <StackPanel>
+                <StackPanel Orientation="Horizontal" Spacing="12">
+                  <TextBlock Text="{Binding Date}" FlowDirection="LeftToRight"/>
+                  <TextBlock Text="{Binding Supplier}" FontWeight="SemiBold"/>
+                  <TextBlock Text="{Binding Total}"/>
+                </StackPanel>
+                <TextBlock Classes="note" Text="{Binding Kind}"/>
+                <TextBlock Classes="note" Text="{Binding State}"/>
+              </StackPanel>
+            </DataTemplate>
+          </ListBox.ItemTemplate>
+        </ListBox>
+        <ListBox Grid.Row="3" Grid.Column="1" ItemsSource="{Binding Stock}" Margin="8,0,0,0">
+          <ListBox.ItemTemplate>
+            <DataTemplate x:DataType="vm:StockLine">
+              <Grid ColumnDefinitions="*,70,70,70">
+                <StackPanel>
+                  <TextBlock Text="{Binding Name}" TextWrapping="Wrap"/>
+                  <TextBlock Classes="note" FontSize="12" Text="{Binding Code}" FlowDirection="LeftToRight" HorizontalAlignment="Right"/>
+                  <TextBlock Classes="warn" FontSize="12" Text="{Binding Note}" IsVisible="{Binding Note, Converter={x:Static StringConverters.IsNotNullOrEmpty}}"/>
+                </StackPanel>
+                <TextBlock Grid.Column="1" Text="{Binding Received, StringFormat='وارد {0}'}"/>
+                <TextBlock Grid.Column="2" Text="{Binding Sold, StringFormat='مباع {0}'}"/>
+                <TextBlock Grid.Column="3" Text="{Binding Remaining, StringFormat='رصيد {0}'}" FontWeight="SemiBold"/>
+              </Grid>
+            </DataTemplate>
+          </ListBox.ItemTemplate>
+        </ListBox>
+      </Grid>
     </TabItem>
   </TabControl>
   </DockPanel>

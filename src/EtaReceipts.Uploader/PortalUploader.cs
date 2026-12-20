@@ -1,4 +1,4 @@
-using EtaReceipts.Core;
+﻿using EtaReceipts.Core;
 using Microsoft.Playwright;
 
 namespace EtaReceipts.Uploader;
@@ -41,6 +41,8 @@ public sealed class PortalUploader : IAsyncDisposable
     private readonly System.Collections.Concurrent.ConcurrentDictionary<string, byte> _unknownCodePaths = new(StringComparer.OrdinalIgnoreCase);
     public IReadOnlyCollection<string> UnknownCodePaths => _unknownCodePaths.Keys.Except(_codeLists.Keys, StringComparer.OrdinalIgnoreCase).ToList();
     private const string ApprovedPath = "/api/v1.0/codetypes/requests/my";
+    // آخر قايمة مستندات البوابة طلبتها وانت بتتنقل فيها
+    private Uri? _portalDocList;
 
     public bool IsOpen => _browser is { IsConnected: true };
     public string BrowserName { get; private set; } = "";
@@ -96,11 +98,23 @@ public sealed class PortalUploader : IAsyncDisposable
         {
             try
             {
-                if (resp.Request.Method != "GET" || resp.Status != 200) return;
                 var u = new Uri(resp.Url);
                 if (!u.Host.EndsWith("eta.gov.eg", StringComparison.OrdinalIgnoreCase)) return;
-                if (!u.AbsolutePath.Contains("/api/", StringComparison.OrdinalIgnoreCase) || !u.AbsolutePath.Contains("code", StringComparison.OrdinalIgnoreCase)) return;
+                if (!u.AbsolutePath.Contains("/api/", StringComparison.OrdinalIgnoreCase)) return;
+                var isDocs = u.AbsolutePath.Contains("/documents", StringComparison.OrdinalIgnoreCase);
+                if (isDocs) Trace?.Invoke($"Portal request: {resp.Request.Method} {u.GetLeftPart(UriPartial.Path)}{u.Query} → {resp.Status}");
+                if (resp.Request.Method != "GET" || resp.Status != 200) return;
                 if (!(resp.Headers.TryGetValue("content-type", out var ct) && ct.Contains("json", StringComparison.OrdinalIgnoreCase))) return;
+                if (isDocs && !u.AbsolutePath.EndsWith("/raw", StringComparison.OrdinalIgnoreCase) && !u.AbsolutePath.EndsWith("/details", StringComparison.OrdinalIgnoreCase))
+                {
+                    // قايمة مستندات البوابة نفسها طلبتها (زي صفحة المستندات): بنحفظ العنوان عشان نعيده بكل الصفحات والفترات
+                    var body = await resp.TextAsync();
+                    var n = Purchases.ParseSearch(body).Items.Count;
+                    Trace?.Invoke($"Portal document list: {n} parsed. Body starts: {Snip(body)}");
+                    if (n > 0) _portalDocList = u;
+                    return;
+                }
+                if (!u.AbsolutePath.Contains("code", StringComparison.OrdinalIgnoreCase)) return;
                 var (codes, _) = PortalCodes.Parse(await resp.TextAsync());
                 if (codes.Count > 0) _codeLists[u.AbsolutePath] = u;
                 else _unknownCodePaths[u.AbsolutePath] = 0;
@@ -309,11 +323,280 @@ public sealed class PortalUploader : IAsyncDisposable
         return (codes, pagesRead);
     }
 
+    // ===================== الفواتير المستلمة (المشتريات) =====================
+
+    private static readonly System.Text.RegularExpressions.Regex DocumentsLink =
+        new("^\\s*(Documents|المستندات|الوثائق)\\s*$", System.Text.RegularExpressions.RegexOptions.IgnoreCase);
+    private static readonly System.Text.RegularExpressions.Regex InvoicesMenu =
+        new("^\\s*(Invoices|الفواتير)\\s*$", System.Text.RegularExpressions.RegexOptions.IgnoreCase);
+
+    private static bool IsDocListResponse(IResponse r)
+    {
+        try
+        {
+            var u = new Uri(r.Url);
+            return u.Host.EndsWith("eta.gov.eg", StringComparison.OrdinalIgnoreCase)
+                && u.AbsolutePath.Contains("/documents/", StringComparison.OrdinalIgnoreCase)
+                && (u.AbsolutePath.EndsWith("/recent", StringComparison.OrdinalIgnoreCase) || u.AbsolutePath.EndsWith("/search", StringComparison.OrdinalIgnoreCase));
+        }
+        catch (UriFormatException) { return false; }
+    }
+
+    /// <summary>
+    /// بيروح لصفحة المستندات في البوابة (INVOICES ← Documents)، اللي فيها الفواتير المستلمة:
+    /// بيدوس على «Documents» في القايمة، ولو مش ظاهر بيفتح قسم «INVOICES» الأول، ولو برضه مش لاقيه بيفتح عنوان الصفحة على طول.
+    /// بيرجع true لما قايمة المستندات تحمّل.
+    /// </summary>
+    public async Task<bool> OpenReceivedPageAsync()
+    {
+        if (_context is null || !IsOpen) throw new InvalidOperationException("افتح البوابة وسجّل دخول الأول.");
+        var page = _context.Pages.LastOrDefault(p => !p.IsClosed) ?? throw new InvalidOperationException("مفيش صفحة مفتوحة في المتصفح.");
+        await page.BringToFrontAsync();
+        var loaded = page.WaitForResponseAsync(IsDocListResponse, new() { Timeout = 20_000 });
+
+        async Task<bool> Click(System.Text.RegularExpressions.Regex text)
+        {
+            var l = page.Locator("a:visible, button:visible, [role=menuitem]:visible, li:visible > span, mat-list-item:visible").Filter(new() { HasTextRegex = text });
+            if (await l.CountAsync() == 0) return false;
+            try { await l.Last.ClickAsync(new() { Timeout = 8_000 }); return true; } catch (PlaywrightException) { return false; }
+        }
+
+        var how = "menu";
+        if (!await Click(DocumentsLink))
+        {
+            if (await Click(InvoicesMenu)) await Task.Delay(800);
+            if (!await Click(DocumentsLink))
+            {
+                how = "url";
+                var origin = new Uri(page.Url).GetLeftPart(UriPartial.Authority);
+                if (!origin.Contains("eta.gov.eg", StringComparison.OrdinalIgnoreCase)) origin = "https://invoicing.eta.gov.eg";
+                try { await page.GotoAsync(origin + "/documents", new() { WaitUntil = WaitUntilState.DOMContentLoaded, Timeout = 60_000 }); }
+                catch (PlaywrightException e) { Trace?.Invoke("Goto documents failed: " + e.Message); }
+            }
+        }
+        try
+        {
+            var r = await loaded;
+            Trace?.Invoke($"Documents page loaded via {how}: {page.Url} ({r.Url})");
+            return true;
+        }
+        catch (TimeoutException)
+        {
+            Trace?.Invoke($"Documents page not confirmed via {how}: {page.Url}");
+            return page.Url.Contains("/documents", StringComparison.OrdinalIgnoreCase);
+        }
+    }
+
+
+    private DateTime _lastSearch = DateTime.MinValue;
+
+    /// <summary>GET بنفس صلاحية الجلسة. لو البوابة قالت «استنى» (429) بيستنى ويعيد.</summary>
+    private async Task<(int Status, string Body)> GetAsync(string url, CancellationToken ct)
+    {
+        for (var attempt = 0; ; attempt++)
+        {
+            ct.ThrowIfCancellationRequested();
+            var resp = await _context!.APIRequest.GetAsync(url, new()
+            {
+                Headers = new Dictionary<string, string> { ["Authorization"] = _apiAuth!, ["Accept"] = "application/json", ["Accept-Language"] = "ar" },
+                Timeout = 90_000,
+            });
+            if (resp.Status == 429 && attempt < 5) { await Task.Delay(TimeSpan.FromSeconds(5 * (attempt + 1)), ct); continue; }
+            if (resp.Status is 401 or 403)
+                throw new InvalidOperationException("البوابة رفضت الطلب (انتهت الجلسة أو مفيش صلاحية). سجّل دخول تاني وجرب.");
+            return (resp.Status, resp.Ok ? await resp.TextAsync() : "");
+        }
+    }
+
+    /// <summary>البوابة بتسمح بطلب بحث واحد كل ثانيتين.</summary>
+    private async Task ThrottleSearchAsync(CancellationToken ct)
+    {
+        var wait = _lastSearch.AddSeconds(2.2) - DateTime.UtcNow;
+        if (wait > TimeSpan.Zero) await Task.Delay(wait, ct);
+        _lastSearch = DateTime.UtcNow;
+    }
+
+    private async Task EnsureSessionAsync()
+    {
+        if (_context is null || !IsOpen) throw new InvalidOperationException("افتح البوابة وسجّل دخول الأول.");
+        for (var i = 0; i < 20 && _apiAuth is null; i++) await Task.Delay(500);
+        if (_apiAuth is null || _apiBase is null)
+            throw new InvalidOperationException("لسه ما شفتش البوابة بتكلم السيرفر بتاعها بعد الدخول. افتح أي صفحة جوه البوابة (زي المستندات المستلمة) وجرب تاني.");
+    }
+
+    /// <summary>
+    /// بيجيب ملخصات كل المستندات المستلمة (direction=Received) اللي اتقدمت بين from و to:
+    ///  1) Search documents الرسمي، على فترات 30 يوم، بكل الصفحات (continuationToken).
+    ///  2) لو رجّع صفر أو فشل: نفس طلب القايمة اللي البوابة عملته في صفحة Documents، بفتراتنا وبكل الصفحات.
+    ///  3) لو البوابة ما عملتش طلب زي ده: Recent documents بأرقام الصفحات.
+    /// كل طلب ورده (أول 400 حرف) بيتكتب في الـlog.
+    /// GET بس، ما بيغيرش أي حاجة على البوابة.
+    /// </summary>
+    public async Task<List<ReceivedInvoice>> SearchReceivedAsync(DateTime fromUtc, DateTime toUtc, IProgress<string>? progress = null, CancellationToken ct = default)
+    {
+        await EnsureSessionAsync();
+        var windows = Purchases.Windows(fromUtc, toUtc);
+        static string D(DateTime d) => d.ToString("yyyy-MM-ddTHH:mm:ss", System.Globalization.CultureInfo.InvariantCulture);
+        var notes = new List<string>();
+
+        // 1) Search documents الرسمي
+        var official = new Dictionary<string, ReceivedInvoice>();
+        for (var w = 0; w < windows.Count; w++)
+        {
+            var (from, to) = windows[w];
+            string? token = "";
+            var failed = false;
+            for (var pageNo = 1; token is not null && pageNo <= 1000; pageNo++)
+            {
+                await ThrottleSearchAsync(ct);
+                var url = $"{_apiBase}/api/v1.0/documents/search?submissionDateFrom={D(from)}&submissionDateTo={D(to)}&direction=Received&pageSize=100" +
+                          $"&continuationToken={Uri.EscapeDataString(token)}";
+                var (status, body) = await GetAsync(url, ct);
+                var (items, next, _) = status == 200 ? Purchases.ParseSearch(body) : ([], null, null);
+                Trace?.Invoke($"Search {D(from)}..{D(to)} page {pageNo}: {status}, {items.Count} parsed. Body starts: {Snip(body)}");
+                if (status != 200) { notes.Add($"search رد بـ{status}"); failed = true; break; }
+                foreach (var i in items) official[i.Uuid] = i;
+                progress?.Report($"الفترة {w + 1} من {windows.Count} ({from:yyyy-MM-dd} لـ{to:yyyy-MM-dd})، صفحة {pageNo}: لقيت {official.Count} مستند");
+                token = items.Count == 0 ? null : next;
+            }
+            if (failed) break;
+        }
+        if (official.Count > 0) return official.Values.ToList();
+        if (notes.Count == 0) notes.Add("search رجّع صفر مستند");
+
+        // 2) نفس طلب القايمة اللي البوابة عملته في صفحة المستندات، بفتراتنا وبكل الصفحات
+        if (_portalDocList is not null)
+        {
+            var viaPortal = await ReplayPortalListAsync(_portalDocList, windows, progress, ct);
+            Trace?.Invoke($"Portal list replay: {viaPortal.Count} documents");
+            return viaPortal.Where(i => _sellerRin is null || i.IssuerId != _sellerRin).ToList();
+        }
+
+        // 3) Recent documents
+        var recent = new Dictionary<string, ReceivedInvoice>();
+        for (var w = 0; w < windows.Count; w++)
+        {
+            var (from, to) = windows[w];
+            var failed = false;
+            for (var pageNo = 1; pageNo <= 100; pageNo++)
+            {
+                await ThrottleSearchAsync(ct);
+                var url = $"{_apiBase}/api/v1.0/documents/recent?pageNo={pageNo}&pageSize=100&submissionDateFrom={D(from)}&submissionDateTo={D(to)}&direction=Received";
+                var (status, body) = await GetAsync(url, ct);
+                var (items, _, pages) = status == 200 ? Purchases.ParseSearch(body) : ([], null, null);
+                Trace?.Invoke($"Recent {D(from)}..{D(to)} page {pageNo}: {status}, {items.Count} parsed. Body starts: {Snip(body)}");
+                if (status != 200) { notes.Add($"recent رد بـ{status}"); failed = true; break; }
+                foreach (var i in items) recent[i.Uuid] = i;
+                progress?.Report($"(recent) الفترة {w + 1} من {windows.Count}، صفحة {pageNo}: لقيت {recent.Count} مستند");
+                if (items.Count == 0 || (pages is int p && pageNo >= p) || (pages is null && items.Count < 100)) break;
+            }
+            if (failed) break;
+        }
+        if (recent.Count > 0) return recent.Values.ToList();
+
+        throw new InvalidOperationException($"البوابة ما رجّعتش مستندات ({string.Join("، ", notes.Distinct())}). " +
+            "افتح صفحة Documents في البوابة واستنى القايمة تظهر، وبعدين دوس «هات الفواتير» تاني عشان أعيد نفس الطلب اللي البوابة بتعمله.");
+    }
+
+    private static readonly string[] TokenKeys = ["continuationToken", "ContinuationToken"];
+
+    /// <summary>
+    /// بيعيد طلب قايمة المستندات اللي البوابة عملته: بيغيّر خانات التاريخ (أي خانة اسمها فيه Date و From/To) لكل فترة،
+    /// وبيلف على الصفحات (رقم صفحة أو continuationToken).
+    /// </summary>
+    private async Task<List<ReceivedInvoice>> ReplayPortalListAsync(Uri template, List<(DateTime From, DateTime To)> windows, IProgress<string>? progress, CancellationToken ct)
+    {
+        var all = new Dictionary<string, ReceivedInvoice>();
+        var baseQuery = System.Web.HttpUtility.ParseQueryString(template.Query);
+        var keys = baseQuery.AllKeys.Where(k => k is not null).Cast<string>().ToList();
+        bool Has(string k, params string[] parts) => parts.Any(p => k.Contains(p, StringComparison.OrdinalIgnoreCase));
+        var fromKeys = keys.Where(k => Has(k, "date") && Has(k, "from", "start")).ToList();
+        var toKeys = keys.Where(k => Has(k, "date") && Has(k, "to", "end") && !fromKeys.Contains(k)).ToList();
+        var pageKey = keys.FirstOrDefault(k => PageKeys.Contains(k, StringComparer.OrdinalIgnoreCase));
+        var sizeKey = keys.FirstOrDefault(k => SizeKeys.Contains(k, StringComparer.OrdinalIgnoreCase));
+        var tokenKey = keys.FirstOrDefault(k => TokenKeys.Contains(k, StringComparer.OrdinalIgnoreCase));
+        Trace?.Invoke($"Portal list template: {template.AbsolutePath} keys=[{string.Join(",", keys)}] from=[{string.Join(",", fromKeys)}] to=[{string.Join(",", toKeys)}] page={pageKey} size={sizeKey} token={tokenKey}");
+
+        string Fmt(string original, DateTime d)
+        {
+            var f = original.Contains('T') ? "yyyy-MM-ddTHH:mm:ss" + (original.Contains('.') ? ".fff" : "") : "yyyy-MM-dd";
+            return d.ToString(f, System.Globalization.CultureInfo.InvariantCulture) + (original.EndsWith('Z') ? "Z" : "");
+        }
+
+        // لو مفيش خانات تاريخ، بنلف على الطلب زي ما هو مرة واحدة
+        var spans = fromKeys.Count > 0 && toKeys.Count > 0 ? windows : [(DateTime.MinValue, DateTime.MinValue)];
+        var startPage = pageKey is not null && int.TryParse(baseQuery[pageKey], out var sp) && sp == 0 ? 0 : 1;
+        var origSize = sizeKey is not null ? baseQuery[sizeKey] : null;
+        for (var w = 0; w < spans.Count; w++)
+        {
+            var (from, to) = spans[w];
+            var q = System.Web.HttpUtility.ParseQueryString(template.Query);
+            if (from != DateTime.MinValue)
+            {
+                foreach (var k in fromKeys) q[k] = Fmt(baseQuery[k] ?? "", from);
+                foreach (var k in toKeys) q[k] = Fmt(baseQuery[k] ?? "", to);
+            }
+            if (sizeKey is not null) q[sizeKey] = "100";
+            string? token = tokenKey is not null ? "" : null;
+            for (var n = 0; n < 1000; n++)
+            {
+                if (pageKey is not null) q[pageKey] = (startPage + n).ToString(System.Globalization.CultureInfo.InvariantCulture);
+                if (tokenKey is not null) q[tokenKey] = token ?? "";
+                var url = new UriBuilder(template) { Query = q.ToString() }.Uri.ToString();
+                await ThrottleSearchAsync(ct);
+                var (status, body) = await GetAsync(url, ct);
+                if (status == 400 && n == 0 && sizeKey is not null && q[sizeKey] != origSize)
+                {
+                    q[sizeKey] = origSize; n--; continue; // البوابة مش قابلة 100 في الصفحة
+                }
+                var (items, next, pages) = status == 200 ? Purchases.ParseSearch(body) : ([], null, null);
+                Trace?.Invoke($"Portal list {(from == DateTime.MinValue ? "" : $"{from:yyyy-MM-dd}..{to:yyyy-MM-dd} ")}page {n + 1}: {status}, {items.Count} parsed. Body starts: {Snip(body)}");
+                if (status != 200) throw new InvalidOperationException($"البوابة ردت بـ{status} في قايمة المستندات (صفحة {n + 1}).");
+                var before = all.Count;
+                foreach (var i in items) all[i.Uuid] = i;
+                progress?.Report($"(قايمة البوابة) الفترة {w + 1} من {spans.Count}، صفحة {n + 1}: لقيت {all.Count} مستند");
+                if (items.Count == 0 || all.Count == before) break;
+                if (tokenKey is not null) { if (next is null) break; token = next; continue; }
+                if (pageKey is null || (pages is int p && n + 1 >= p)) break;
+            }
+        }
+        return all.Values.ToList();
+    }
+
+    public Action<string>? Trace { get; set; }
+
+    private static string Snip(string s) =>
+        System.Text.RegularExpressions.Regex.Replace(s.Length > 400 ? s[..400] + "…" : s, "\\s+", " ");
+
+    private string? _sellerRin;
+    /// <summary>رقم التسجيل بتاعك، عشان لو قايمة البوابة فيها مستندات مرسلة منك ما تتحسبش مشتريات.</summary>
+    public void SetSellerRin(string? rin) => _sellerRin = string.IsNullOrWhiteSpace(rin) ? null : rin.Trim();
+
+    /// <summary>بيجيب المستند كامل (السطور) ويملا بيه الفاتورة: /raw، ولو مش متاح /details.</summary>
+    public async Task FillLinesAsync(ReceivedInvoice inv, CancellationToken ct = default)
+    {
+        await EnsureSessionAsync();
+        var id = Uri.EscapeDataString(inv.Uuid);
+        Exception? last = null;
+        foreach (var path in new[] { "raw", "details" })
+        {
+            var (status, body) = await GetAsync($"{_apiBase}/api/v1.0/documents/{id}/{path}", ct);
+            if (status != 200) { last = new InvalidOperationException($"البوابة ردت بـ{status} على المستند {inv.InternalId}"); Trace?.Invoke($"Document {inv.Uuid}/{path}: {status}"); continue; }
+            try { Purchases.FillFromDocument(inv, body); return; }
+            catch (Exception e) when (e is FormatException or System.Xml.XmlException)
+            {
+                last = e;
+                Trace?.Invoke($"Document {inv.Uuid}/{path}: {e.Message}. Body starts: {Snip(body)}");
+            }
+        }
+        throw last ?? new InvalidOperationException("مفيش رد");
+    }
+
     public async ValueTask DisposeAsync()
     {
         try { if (_context is not null) await _context.CloseAsync(); } catch { }
         try { if (_browser is not null) await _browser.CloseAsync(); } catch { }
         _playwright?.Dispose();
-        _context = null; _browser = null; _playwright = null; _apiAuth = null; _apiBase = null; _codeLists.Clear(); _unknownCodePaths.Clear();
+        _context = null; _browser = null; _playwright = null; _apiAuth = null; _apiBase = null; _codeLists.Clear(); _unknownCodePaths.Clear(); _portalDocList = null;
     }
 }

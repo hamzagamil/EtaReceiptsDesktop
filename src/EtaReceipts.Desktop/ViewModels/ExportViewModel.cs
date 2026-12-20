@@ -21,6 +21,8 @@ public partial class ExportViewModel : ObservableObject
     private readonly Action _changed;
     private readonly PortalUploader _uploader = new();
     public Action? ItemsChanged { get; set; }
+    public PortalUploader Uploader => _uploader;
+    public Task OpenPortalAsync() => OpenPortal();
 
     public ObservableCollection<ZipRow> Zips { get; } = [];
     [ObservableProperty] private ZipRow? _selectedZip;

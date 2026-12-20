@@ -12,6 +12,7 @@ public partial class MainViewModel : ObservableObject
     public NewReceiptViewModel NewReceiptPage { get; }
     public ReceiptsViewModel ReceiptsPage { get; }
     public ExportViewModel ExportPage { get; }
+    public PurchasesViewModel PurchasesPage { get; }
 
     [ObservableProperty] private int _selectedTab;
     [ObservableProperty] private string _errorText = "";
@@ -29,10 +30,14 @@ public partial class MainViewModel : ObservableObject
         ExportPage = new ExportViewModel(book, ui, () => ReceiptsPage.Refresh());
         ItemsPage = new ItemsViewModel(book);
         var stt = new SpeechToText(Path.Combine(book.Store.Folder, "models"));
-        NewReceiptPage = new NewReceiptViewModel(book, stt, ui, () => { ReceiptsPage.Refresh(); ExportPage.Refresh(); });
+        NewReceiptPage = new NewReceiptViewModel(book, stt, ui, () => { ReceiptsPage.Refresh(); ExportPage.Refresh(); ItemsPage.Refresh(); PurchasesPage?.Refresh(); });
         SettingsPage = new SettingsViewModel(book, ui, stt, () => { ItemsPage.Refresh(); NewReceiptPage.Refresh(); });
         ItemsPage.Changed = NewReceiptPage.Refresh;
         ExportPage.ItemsChanged = () => { ItemsPage.Refresh(); NewReceiptPage.Refresh(); };
+        PurchasesPage = new PurchasesViewModel(book, ExportPage.Uploader, ExportPage.OpenPortalAsync)
+        {
+            ItemsChanged = () => { ItemsPage.Refresh(); NewReceiptPage.Refresh(); },
+        };
         // لو الإعدادات ناقصة نفتح عليها
         SelectedTab = book.Settings.Problems().Count > 0 ? 0 : 2;
     }

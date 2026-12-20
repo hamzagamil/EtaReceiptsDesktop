@@ -29,6 +29,9 @@ public sealed class DataStore(string folder)
     public List<ReceiptRecord> LoadReceipts() => Load<List<ReceiptRecord>>("receipts.json") ?? [];
     public void SaveReceipts(List<ReceiptRecord> receipts) => Save("receipts.json", receipts);
 
+    public List<ReceivedInvoice> LoadReceived() => Load<List<ReceivedInvoice>>("received.json") ?? [];
+    public void SaveReceived(List<ReceivedInvoice> invoices) => Save("received.json", invoices);
+
     private T? Load<T>(string name)
     {
         var path = Path.Combine(Folder, name);

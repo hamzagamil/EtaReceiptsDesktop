@@ -6,9 +6,10 @@ using EtaReceipts.Core;
 
 namespace EtaReceipts.Desktop.ViewModels;
 
-public sealed class ItemRow(CatalogItem item)
+public sealed class ItemRow(CatalogItem item, StockRow? stock = null)
 {
     public CatalogItem Item { get; } = item;
+    public string Stock => stock is null ? "" : "رصيد " + Dec.Strip(stock.Remaining).ToString(CultureInfo.InvariantCulture);
     public string Name => Item.Name;
     public string Code => $"{Item.ItemType} {Item.ItemCode}";
     public string Price => Item.UnitPrice > 0 ? Num.Show(Item.UnitPrice) + " ج" : "من غير سعر";
@@ -49,7 +50,8 @@ public partial class ItemsViewModel : ObservableObject
         var found = _book.Items.Where(i => words.Length == 0 ||
             words.All(VoiceParser.Normalize(i.Name + " " + i.ItemCode + " " + i.InternalCode + " " + i.VoiceAliases).Contains)).ToList();
         Rows.Clear();
-        foreach (var i in found.Take(300)) Rows.Add(new ItemRow(i));
+        var stock = _book.Stock().Where(s => s.Item is not null).ToDictionary(s => s.Item!.Id);
+        foreach (var i in found.Take(300)) Rows.Add(new ItemRow(i, stock.GetValueOrDefault(i.Id)));
         var noPrice = _book.Items.Count(i => i.UnitPrice <= 0);
         CountText = $"{_book.Items.Count} صنف، منهم {noPrice} من غير سعر." + (found.Count > 300 ? $" ظاهر أول 300 من {found.Count} نتيجة." : words.Length > 0 ? $" {found.Count} نتيجة." : "");
     }
@@ -88,6 +90,7 @@ public partial class ItemsViewModel : ObservableObject
             UnitType = UnitType.Trim(), UnitPrice = price,
             Taxes = Vat14 ? [Defaults.Vat14, .. keepOther] : keepOther,
             VoiceAliases = VoiceAliases.Trim(),
+            SupplierCodes = item.SupplierCodes, LastCost = item.LastCost, LastCostDate = item.LastCostDate,
         };
         var problems = draft.Problems(_book.Settings.Rin);
         if (problems.Count > 0) { Message = string.Join("، ", problems); return; }

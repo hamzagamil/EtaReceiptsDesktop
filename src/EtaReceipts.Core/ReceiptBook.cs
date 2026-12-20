@@ -11,6 +11,9 @@ public sealed class ReceiptBook(DataStore store)
     public AppSettings Settings { get; private set; } = store.LoadSettings();
     public List<CatalogItem> Items { get; } = store.LoadItems();
     public List<ReceiptRecord> Receipts { get; } = store.LoadReceipts();
+    public List<ReceivedInvoice> Received { get; } = store.LoadReceived();
+    public void SaveReceived() => Store.SaveReceived(Received);
+    public List<StockRow> Stock() => Purchases.Stock(Items, Received, Receipts);
 
     public Func<DateTimeOffset> Clock { get; set; } = () => DateTimeOffset.UtcNow;
 

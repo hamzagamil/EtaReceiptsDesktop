@@ -15,6 +15,14 @@ public sealed class CatalogItem
     public List<TaxRule> Taxes { get; set; } = [Defaults.Vat14];
     /// <summary>أسماء تانية للصنف بتتقال بالصوت، مفصولة بفاصلة. مثلاً: "بنادول احمر، بنادول اكسترا".</summary>
     public string VoiceAliases { get; set; } = "";
+    /// <summary>أكواد الصنف عند الموردين (من فواتير المشتريات)، بالشكل TYPE:CODE ومفصولة بفاصلة.</summary>
+    public string SupplierCodes { get; set; } = "";
+    /// <summary>آخر سعر شراء للوحدة قبل الضريبة، من آخر فاتورة مستلمة.</summary>
+    public decimal LastCost { get; set; }
+    public string LastCostDate { get; set; } = "";
+
+    public List<string> SupplierCodeList() =>
+        SupplierCodes.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries).ToList();
 
     private static readonly Regex EgsPattern = new("^EG-[0-9]+-.+$");
 

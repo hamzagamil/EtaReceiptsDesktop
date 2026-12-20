@@ -35,6 +35,9 @@ public sealed class AppSettings
     public int CodeSyncEveryDays { get; set; } = 7;
     public string LastCodeSyncUtc { get; set; } = "";
 
+    /// <summary>آخر مرة اتجابت فيها الفواتير المستلمة (UTC). الجلب الجاي بيبدأ قبلها بـ3 أيام.</summary>
+    public string LastReceivedSyncUtc { get; set; } = "";
+
     /// <summary>موديل تحويل الكلام لنص: Small أو Medium أو LargeV3Turbo.</summary>
     public string VoiceModel { get; set; } = "LargeV3Turbo";
     /// <summary>المايك المختار (ID بتاع ويندوز). فاضي = الافتراضي.</summary>
