@@ -263,3 +263,36 @@ public class AudioConversionTests
         Assert.InRange(r.TotalTime.TotalSeconds, 1.95, 2.05);
     }
 }
+
+public class MicConversionTests
+{
+    [Fact]
+    public void FloatStereo48kBytesBecome16kMono()
+    {
+        var f = NAudio.Wave.WaveFormat.CreateIeeeFloatWaveFormat(48000, 2);
+        var bytes = new byte[48000 * 2 * 4]; // ثانية
+        for (var i = 0; i < 48000; i++)
+        {
+            var v = (float)Math.Sin(2 * Math.PI * 440 * i / 48000) * 0.5f;
+            BitConverter.GetBytes(v).CopyTo(bytes, i * 8);
+            BitConverter.GetBytes(v).CopyTo(bytes, i * 8 + 4);
+        }
+        var samples = EtaReceipts.Voice.MicRecorder.ToFloats(bytes, f);
+        Assert.Equal(96000, samples.Length);
+        Assert.InRange(samples.Max(), 0.49f, 0.51f);
+        var wav = EtaReceipts.Voice.AudioFile.ToWav16kMono(samples, 48000, 2);
+        using var r = new NAudio.Wave.WaveFileReader(new MemoryStream(wav));
+        Assert.Equal(16000, r.WaveFormat.SampleRate);
+        Assert.InRange(r.TotalTime.TotalSeconds, 0.95, 1.05);
+    }
+
+    [Fact]
+    public void Pcm16Bytes()
+    {
+        var f = new NAudio.Wave.WaveFormat(44100, 16, 1);
+        var bytes = new byte[] { 0x00, 0x40, 0x00, 0xC0 };
+        var s = EtaReceipts.Voice.MicRecorder.ToFloats(bytes, f);
+        Assert.Equal(0.5f, s[0], 3);
+        Assert.Equal(-0.5f, s[1], 3);
+    }
+}

@@ -21,6 +21,18 @@ public partial class SettingsViewModel : ObservableObject
         new("Small", "Small - الأسرع والأقل دقة (حوالي 190 ميجا)"),
     ];
     [ObservableProperty] private ModelChoice? _voiceModel;
+    public System.Collections.ObjectModel.ObservableCollection<MicDevice> Mics { get; } = [];
+    [ObservableProperty] private MicDevice? _mic;
+
+    [CommunityToolkit.Mvvm.Input.RelayCommand]
+    private void RefreshMics()
+    {
+        var id = Mic?.Id ?? Model.MicDeviceId;
+        Mics.Clear();
+        Mics.Add(new MicDevice("", "المايك الافتراضي في ويندوز"));
+        foreach (var d in MicRecorder.ListDevices()) Mics.Add(d);
+        Mic = Mics.FirstOrDefault(m => m.Id == id) ?? Mics[0];
+    }
     [ObservableProperty] private string _voiceMessage = "";
     [ObservableProperty] private bool _downloading;
 
@@ -49,6 +61,7 @@ public partial class SettingsViewModel : ObservableObject
     {
         NextNumberText = Model.NextReceiptNumber.ToString(System.Globalization.CultureInfo.InvariantCulture);
         VoiceModel = VoiceModels.FirstOrDefault(v => v.Key == Model.VoiceModel) ?? VoiceModels[0];
+        RefreshMics();
         UpdateVoiceMessage();
         SyncDaysText = Model.CodeSyncEveryDays.ToString(System.Globalization.CultureInfo.InvariantCulture);
         Problems = string.Join("\n", Model.Problems().Select(p => "• " + p));
@@ -75,6 +88,7 @@ public partial class SettingsViewModel : ObservableObject
         }
         Model.CodeSyncEveryDays = (int)days;
         Model.VoiceModel = VoiceModel?.Key ?? "LargeV3Turbo";
+        Model.MicDeviceId = Mic?.Id ?? "";
         Model.LastCodeSyncUtc = _book.Settings.LastCodeSyncUtc;
         Model.NextReceiptNumber = (long)n;
         Model.FirstPreviousUuid = Model.FirstPreviousUuid.Trim().ToLowerInvariant();

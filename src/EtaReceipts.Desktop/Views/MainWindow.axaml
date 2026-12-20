@@ -92,6 +92,12 @@
             <Button Content="نزّل الموديل" Command="{Binding DownloadVoiceModelCommand}" IsEnabled="{Binding !Downloading}"/>
           </StackPanel>
           <TextBlock Classes="note" Text="{Binding VoiceMessage}"/>
+          <StackPanel Orientation="Horizontal" Spacing="8">
+            <TextBlock VerticalAlignment="Center" Text="المايك"/>
+            <ComboBox ItemsSource="{Binding Mics}" SelectedItem="{Binding Mic}" MinWidth="420"/>
+            <Button Content="حدّث القايمة" Command="{Binding RefreshMicsCommand}"/>
+          </StackPanel>
+          <TextBlock Classes="note" Text="اختار المايك ودوس «حفظ» تحت. لو التسجيل طلع فاضي، جرّب مايك تاني من هنا."/>
 
           <TextBlock Classes="h" Text="فولدر ملفات الـZIP"/>
           <StackPanel Orientation="Horizontal" Spacing="8">

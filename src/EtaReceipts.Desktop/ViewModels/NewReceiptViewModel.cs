@@ -73,6 +73,7 @@ public partial class NewReceiptViewModel : ObservableObject
         _book = book; _stt = stt; _ui = ui; _issued = issued;
         _stt.Trace = m => Log.Info("Whisper: " + m);
         AudioFile.Trace = m => Log.Info("Audio: " + m);
+        _mic.Trace = m => Log.Info("Mic: " + m);
         _ticker = new Avalonia.Threading.DispatcherTimer { Interval = TimeSpan.FromSeconds(1) };
         _ticker.Tick += (_, _) => ShowStage();
         _payment = Payments[0];
@@ -295,11 +296,10 @@ public partial class NewReceiptViewModel : ObservableObject
             if (!EnsureModel()) return;
             try
             {
-                var devices = MicRecorder.DeviceCount;
-                Log.Info("Mic devices: " + devices);
-                _mic.Start();
+                Log.Info("Mic devices: " + string.Join(" | ", MicRecorder.ListDevices().Select(d => d.Name)));
+                _mic.Start(_book.Settings.MicDeviceId);
                 RecordButtonText = "وقّف وحوّل لنص";
-                VoiceNotes = "بسجّل دلوقتي… قول الأصناف والكميات والأسعار، مثلاً: اتنين كابريس بمية وتمانية، وعلبة بنادول بخمسين.";
+                VoiceNotes = $"بسجّل دلوقتي من {_mic.DeviceName}… قول الأصناف والكميات والأسعار، مثلاً: اتنين كابريس بمية وتمانية، وعلبة بنادول بخمسين.";
             }
             catch (Exception e) { Problem("ما قدرتش أبدأ التسجيل من المايك: " + e.Message + ". اتأكد إن المايك متوصل، وإن ويندوز مسموح له يستخدم المايك (Settings > Privacy > Microphone).", e); }
             return;

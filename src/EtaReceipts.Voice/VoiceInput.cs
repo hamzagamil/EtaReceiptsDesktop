@@ -91,67 +91,144 @@ public sealed class SpeechToText(string modelsFolder)
     }
 }
 
-/// <summary>تسجيل من المايك (ويندوز) بصيغة Whisper: 16kHz، 16 بت، قناة واحدة.</summary>
+public sealed record MicDevice(string Id, string Name)
+{
+    public override string ToString() => Name;
+}
+
+/// <summary>
+/// تسجيل من المايك على ويندوز بـWASAPI بالصيغة الأصلية للمايك (غالباً 48kHz ستيريو float)،
+/// وبعدين بنحوّلها في الكود لـ16kHz قناة واحدة. لو WASAPI ما اشتغلش، بنجرب WaveIn بكذا صيغة.
+/// (طلب 16kHz مباشرة من waveInOpen هو اللي كان بيطلّع InvalidParameter على بعض الأجهزة.)
+/// </summary>
 public sealed class MicRecorder : IDisposable
 {
-    private WaveInEvent? _wave;
-    private MemoryStream? _buffer;
-    private WaveFileWriter? _writer;
+    private IWaveIn? _capture;
+    private MemoryStream? _raw;
+    private WaveFormat? _format;
     private TaskCompletionSource? _stopped;
 
-    public bool IsRecording => _wave is not null;
-    public TimeSpan Elapsed => _writer is null ? TimeSpan.Zero : _writer.TotalTime;
+    public Action<string>? Trace { get; set; }
+    public bool IsRecording => _capture is not null;
+    public string DeviceName { get; private set; } = "";
 
     public static int DeviceCount
     {
-        get { try { return WaveInEvent.DeviceCount; } catch { return 0; } }
+        get { try { return ListDevices().Count; } catch { return 0; } }
     }
 
-    public void Start()
+    /// <summary>المايكات الشغالة على الجهاز.</summary>
+    public static List<MicDevice> ListDevices()
+    {
+        var list = new List<MicDevice>();
+        if (!OperatingSystem.IsWindows()) return list;
+        try
+        {
+            using var en = new NAudio.CoreAudioApi.MMDeviceEnumerator();
+            foreach (var d in en.EnumerateAudioEndPoints(NAudio.CoreAudioApi.DataFlow.Capture, NAudio.CoreAudioApi.DeviceState.Active))
+                list.Add(new MicDevice(d.ID, d.FriendlyName));
+        }
+        catch { }
+        return list;
+    }
+
+    /// <summary>deviceId فاضي = المايك الافتراضي في ويندوز.</summary>
+    public void Start(string? deviceId = null)
     {
         if (IsRecording) return;
-        if (DeviceCount == 0) throw new InvalidOperationException("مفيش مايك متوصل بالجهاز.");
-        _buffer = new MemoryStream();
-        var format = new WaveFormat(16000, 16, 1);
-        _writer = new WaveFileWriter(new IgnoreDisposeStream(_buffer), format);
-        _stopped = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
-        _wave = new WaveInEvent { WaveFormat = format, BufferMilliseconds = 100 };
-        _wave.DataAvailable += (_, e) => _writer?.Write(e.Buffer, 0, e.BytesRecorded);
-        _wave.RecordingStopped += (_, _) => _stopped?.TrySetResult();
-        _wave.StartRecording();
+        if (!OperatingSystem.IsWindows()) throw new InvalidOperationException("التسجيل من المايك شغال على ويندوز بس.");
+        var errors = new List<string>();
+        foreach (var attempt in Attempts(deviceId))
+        {
+            try
+            {
+                var (cap, name) = attempt();
+                Begin(cap, name);
+                return;
+            }
+            catch (Exception e) { errors.Add(e.Message); Trace?.Invoke("Mic attempt failed: " + e.Message); }
+        }
+        throw new InvalidOperationException("مفيش طريقة تسجيل نفعت: " + string.Join(" | ", errors));
     }
 
-    /// <summary>بيوقف التسجيل ويرجع ملف WAV.</summary>
+    private IEnumerable<Func<(IWaveIn, string)>> Attempts(string? deviceId)
+    {
+        // 1) WASAPI بالمايك المختار أو الافتراضي، بصيغته الأصلية
+        yield return () =>
+        {
+            var en = new NAudio.CoreAudioApi.MMDeviceEnumerator();
+            var dev = string.IsNullOrEmpty(deviceId)
+                ? en.GetDefaultAudioEndpoint(NAudio.CoreAudioApi.DataFlow.Capture, NAudio.CoreAudioApi.Role.Communications)
+                : en.GetDevice(deviceId);
+            return (new NAudio.CoreAudioApi.WasapiCapture(dev) { ShareMode = NAudio.CoreAudioApi.AudioClientShareMode.Shared }, "WASAPI: " + dev.FriendlyName);
+        };
+        // 2) WASAPI بالمايك الافتراضي (لو المختار اتشال)
+        if (!string.IsNullOrEmpty(deviceId))
+            yield return () =>
+            {
+                var en = new NAudio.CoreAudioApi.MMDeviceEnumerator();
+                var dev = en.GetDefaultAudioEndpoint(NAudio.CoreAudioApi.DataFlow.Capture, NAudio.CoreAudioApi.Role.Console);
+                return (new NAudio.CoreAudioApi.WasapiCapture(dev), "WASAPI default: " + dev.FriendlyName);
+            };
+        // 3) WaveIn بصيغ شائعة
+        foreach (var (rate, ch) in new[] { (48000, 1), (44100, 1), (48000, 2), (44100, 2), (16000, 1) })
+            yield return () => (new WaveInEvent { WaveFormat = new WaveFormat(rate, 16, ch), BufferMilliseconds = 100 }, $"WaveIn {rate}Hz x{ch}");
+    }
+
+    private void Begin(IWaveIn cap, string name)
+    {
+        _raw = new MemoryStream();
+        _format = cap.WaveFormat;
+        _stopped = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        cap.DataAvailable += (_, e) => _raw?.Write(e.Buffer, 0, e.BytesRecorded);
+        cap.RecordingStopped += (_, e) =>
+        {
+            if (e.Exception is not null) Trace?.Invoke("Recording stopped with error: " + e.Exception.Message);
+            _stopped?.TrySetResult();
+        };
+        try { cap.StartRecording(); }
+        catch { cap.Dispose(); _raw = null; throw; }
+        _capture = cap;
+        DeviceName = name;
+        Trace?.Invoke($"Recording with {name}, format {_format.SampleRate}Hz x{_format.Channels} {_format.BitsPerSample}bit {_format.Encoding}");
+    }
+
+    /// <summary>بيوقف التسجيل ويرجع WAV بصيغة Whisper (16kHz، قناة واحدة).</summary>
     public async Task<byte[]> StopAsync()
     {
-        if (_wave is null || _writer is null || _buffer is null) return [];
-        _wave.StopRecording();
-        if (_stopped is not null) await Task.WhenAny(_stopped.Task, Task.Delay(2000));
-        _wave.Dispose(); _wave = null;
-        _writer.Dispose(); _writer = null;
-        var bytes = _buffer.ToArray();
-        _buffer = null;
-        return bytes;
+        if (_capture is null || _raw is null || _format is null) return [];
+        _capture.StopRecording();
+        if (_stopped is not null) await Task.WhenAny(_stopped.Task, Task.Delay(3000));
+        _capture.Dispose(); _capture = null;
+        var bytes = _raw.ToArray();
+        _raw = null;
+        var samples = ToFloats(bytes, _format);
+        Trace?.Invoke($"Recorded {samples.Length / (double)_format.SampleRate / _format.Channels:0.0}s");
+        return AudioFile.ToWav16kMono(samples, _format.SampleRate, _format.Channels);
     }
 
-    public void Dispose()
+    /// <summary>بيحوّل البايتات لأرقام حسب صيغة المايك (float أو PCM 16/24/32 بت).</summary>
+    public static float[] ToFloats(byte[] b, WaveFormat f)
     {
-        _wave?.Dispose();
-        _writer?.Dispose();
+        var isFloat = f.Encoding == WaveFormatEncoding.IeeeFloat
+            || (f is WaveFormatExtensible x && x.SubFormat == NAudio.Dmo.AudioMediaSubtypes.MEDIASUBTYPE_IEEE_FLOAT);
+        var bps = f.BitsPerSample / 8;
+        var n = b.Length / bps;
+        var o = new float[n];
+        for (var i = 0; i < n; i++)
+        {
+            var p = i * bps;
+            o[i] = (isFloat, bps) switch
+            {
+                (true, 4) => BitConverter.ToSingle(b, p),
+                (_, 2) => BitConverter.ToInt16(b, p) / 32768f,
+                (_, 3) => ((b[p] | (b[p + 1] << 8) | (sbyte)b[p + 2] << 16)) / 8388608f,
+                (_, 4) => BitConverter.ToInt32(b, p) / 2147483648f,
+                _ => 0f,
+            };
+        }
+        return o;
     }
 
-    private sealed class IgnoreDisposeStream(Stream inner) : Stream
-    {
-        public override bool CanRead => inner.CanRead;
-        public override bool CanSeek => inner.CanSeek;
-        public override bool CanWrite => inner.CanWrite;
-        public override long Length => inner.Length;
-        public override long Position { get => inner.Position; set => inner.Position = value; }
-        public override void Flush() => inner.Flush();
-        public override int Read(byte[] buffer, int offset, int count) => inner.Read(buffer, offset, count);
-        public override long Seek(long offset, SeekOrigin origin) => inner.Seek(offset, origin);
-        public override void SetLength(long value) => inner.SetLength(value);
-        public override void Write(byte[] buffer, int offset, int count) => inner.Write(buffer, offset, count);
-        protected override void Dispose(bool disposing) { }
-    }
+    public void Dispose() => _capture?.Dispose();
 }

@@ -37,6 +37,8 @@ public sealed class AppSettings
 
     /// <summary>موديل تحويل الكلام لنص: Small أو Medium أو LargeV3Turbo.</summary>
     public string VoiceModel { get; set; } = "LargeV3Turbo";
+    /// <summary>المايك المختار (ID بتاع ويندوز). فاضي = الافتراضي.</summary>
+    public string MicDeviceId { get; set; } = "";
 
     public string PortalUrl { get; set; } = "https://invoicing.eta.gov.eg";
     public string ExportFolder { get; set; } = "";
