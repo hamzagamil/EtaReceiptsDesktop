@@ -1,0 +1,187 @@
+import { useMemo, useRef, useState } from "react";
+import type { CatalogItem } from "../core/catalog";
+import { calculate } from "../core/eta";
+import { D, parseNumber, show, strip, ZERO } from "../core/money";
+import { PaymentMethods, type LineInput } from "../core/model";
+import { api, matches } from "./api";
+
+interface Draft { key: number; itemId: string; quantity: string; price: string; discount: string; }
+
+let nextKey = 1;
+
+export function NewReceiptPage({ items, settingsProblems, onIssued }: { items: CatalogItem[]; settingsProblems: string[]; onIssued: () => void }) {
+  const [lines, setLines] = useState<Draft[]>([]);
+  const [selected, setSelected] = useState<number | null>(null);
+  const [q, setQ] = useState("");
+  const [pickId, setPickId] = useState<string | null>(null);
+  const [qty, setQty] = useState("1");
+  const [price, setPrice] = useState("");
+  const [discount, setDiscount] = useState("");
+  const [savePrices, setSavePrices] = useState(true);
+  const [payment, setPayment] = useState<string>(PaymentMethods.Cash);
+  const [buyerName, setBuyerName] = useState("");
+  const [buyerMobile, setBuyerMobile] = useState("");
+  const [msg, setMsg] = useState("");
+  const [err, setErr] = useState("");
+  const [busy, setBusy] = useState(false);
+  const priceRef = useRef<HTMLInputElement>(null);
+
+  const byId = useMemo(() => new Map(items.map(i => [i.id, i])), [items]);
+  const found = useMemo(() => (q.trim() ? items.filter(i => matches(`${i.name} ${i.itemCode} ${i.internalCode} ${i.voiceAliases}`, q)) : items).slice(0, 100), [items, q]);
+
+  const choose = (id: string) => {
+    setPickId(id);
+    const it = byId.get(id);
+    setPrice(it && parseNumber(it.unitPrice)?.gt(0) ? it.unitPrice : "");
+    if (it && !parseNumber(it.unitPrice)?.gt(0)) setTimeout(() => priceRef.current?.focus(), 0);
+  };
+
+  const unitPriceOf = (l: Draft, it: CatalogItem | undefined) => parseNumber(l.price) ?? parseNumber(it?.unitPrice ?? "") ?? ZERO;
+
+  /** الحسابات زي الـWorker بالظبط، عشان الإجمالي اللي ظاهر هو اللي هيتصدر. */
+  const calc = useMemo(() => {
+    const rows = lines.map(l => {
+      const it = byId.get(l.itemId);
+      const p = unitPriceOf(l, it);
+      return { l, it, p, ok: !!it && p.gt(0) && !!parseNumber(l.quantity)?.gt(0) };
+    });
+    let totals = null, error = "";
+    const good = rows.filter(r => r.ok);
+    if (good.length > 0) {
+      try {
+        totals = calculate(good.map((r): LineInput => ({
+          description: r.it!.name, internalCode: r.it!.internalCode, itemType: r.it!.itemType, itemCode: r.it!.itemCode, unitType: r.it!.unitType,
+          quantity: D(parseNumber(r.l.quantity)!), unitPrice: r.p, discountAmount: parseNumber(r.l.discount) ?? ZERO, taxes: r.it!.taxes,
+        })));
+      } catch (e) { error = (e as Error).message; }
+    }
+    return { rows, totals, error, missing: rows.filter(r => !r.ok).length };
+  }, [lines, byId]);
+
+  const draftFromForm = (): Draft | null => {
+    if (!pickId) { setErr("اختار صنف."); return null; }
+    if (!parseNumber(qty)?.gt(0)) { setErr("الكمية مش صحيحة."); return null; }
+    if (price.trim() && !parseNumber(price)) { setErr("السعر مش رقم."); return null; }
+    if (discount.trim() && !parseNumber(discount)) { setErr("الخصم مش رقم."); return null; }
+    setErr("");
+    return { key: nextKey++, itemId: pickId, quantity: qty.trim(), price: price.trim(), discount: discount.trim() };
+  };
+
+  const add = () => {
+    const d = draftFromForm(); if (!d) return;
+    setLines([...lines, d]); setQty("1"); setDiscount(""); setQ(""); setPickId(null); setPrice("");
+  };
+  const update = () => {
+    if (selected === null) return;
+    const d = draftFromForm(); if (!d) return;
+    setLines(lines.map(l => (l.key === selected ? { ...d, key: selected } : l)));
+  };
+  const removeLine = () => { setLines(lines.filter(l => l.key !== selected)); setSelected(null); };
+  const selectLine = (l: Draft) => {
+    setSelected(l.key); setPickId(l.itemId); setQty(l.quantity); setPrice(l.price || byId.get(l.itemId)?.unitPrice || ""); setDiscount(l.discount);
+  };
+  const clear = () => { setLines([]); setSelected(null); setBuyerName(""); setBuyerMobile(""); setErr(""); };
+
+  const issue = async () => {
+    setBusy(true); setMsg(""); setErr("");
+    try {
+      const r = await api.issue({
+        lines: lines.map(l => ({ itemId: l.itemId, quantity: l.quantity, unitPrice: l.price || null, discount: l.discount || null })),
+        buyer: { name: buyerName, mobileNumber: buyerMobile }, paymentMethod: payment, savePrices,
+      });
+      setMsg(`اتصدر الإيصال ${r.receiptNumber} بإجمالي ${show(r.totalAmount)} ج.`);
+      clear();
+      onIssued();
+    } catch (e) { setErr((e as Error).message); }
+    finally { setBusy(false); }
+  };
+
+  const picked = pickId ? byId.get(pickId) : undefined;
+
+  return (
+    <>
+      {settingsProblems.length > 0 && <p className="box-warn">كمّل الإعدادات الأول: {settingsProblems.join("، ")}</p>}
+      <div className="split">
+        <div className="card">
+          <table>
+            <thead><tr><th>الصنف</th><th className="num">الكمية</th><th className="num">السعر</th><th className="num">خصم</th><th className="num">الإجمالي</th></tr></thead>
+            <tbody>
+              {calc.rows.map(({ l, it, p, ok }) => {
+                const line = ok && calc.totals ? calc.totals.lines[calc.rows.filter(r => r.ok).findIndex(r => r.l.key === l.key)] : null;
+                return (
+                  <tr key={l.key} className={"click" + (l.key === selected ? " sel" : "")} onClick={() => selectLine(l)}>
+                    <td>{it?.name ?? <span className="warn">صنف اتمسح</span>}</td>
+                    <td className="num">{l.quantity}</td>
+                    <td className="num">{p.gt(0) ? show(p) : <span className="warn">محتاج سعر</span>}</td>
+                    <td className="num">{l.discount ? show(l.discount) : ""}</td>
+                    <td className="num">{line ? show(line.total) : ""}</td>
+                  </tr>
+                );
+              })}
+              {lines.length === 0 && <tr><td colSpan={5} className="note">ضيف أصناف من الناحية التانية.</td></tr>}
+            </tbody>
+          </table>
+
+          <div className="row" style={{ marginTop: "1rem" }}>
+            <label>الدفع
+              <select value={payment} onChange={e => setPayment(e.target.value)}>
+                <option value={PaymentMethods.Cash}>كاش</option><option value={PaymentMethods.Visa}>فيزا</option>
+              </select>
+            </label>
+            <label>اسم العميل (اختياري)<input value={buyerName} onChange={e => setBuyerName(e.target.value)} /></label>
+            <label>موبايل (اختياري)<input className="ltr" inputMode="tel" value={buyerMobile} onChange={e => setBuyerMobile(e.target.value)} /></label>
+          </div>
+
+          <div style={{ marginTop: "1rem" }}>
+            {calc.totals && (
+              <p className="total">
+                الإجمالي {show(calc.totals.totalAmount)} ج
+                <span className="note"> (قبل الضريبة {show(calc.totals.netAmount)}، ضريبة {show(calc.totals.taxTotals.reduce((t, x) => t.plus(x[1]), ZERO))}
+                  {calc.totals.totalCommercialDiscount.gt(0) ? `، خصم ${show(calc.totals.totalCommercialDiscount)}` : ""})</span>
+              </p>
+            )}
+            {calc.missing > 0 && <p className="warn">{calc.missing} سطر محتاج سعر أو كمية.</p>}
+            {calc.error && <p className="warn">{calc.error}</p>}
+          </div>
+          <div className="row">
+            <button className="primary" onClick={issue} disabled={busy || lines.length === 0 || calc.missing > 0 || !!calc.error || settingsProblems.length > 0}>إصدار الإيصال</button>
+            <button onClick={clear} disabled={busy}>فضّي</button>
+          </div>
+          {msg && <p className="ok">{msg}</p>}
+          {err && <p className="warn">{err}</p>}
+        </div>
+
+        <div className="card">
+          <h2 style={{ marginTop: 0 }}>ضيف صنف</h2>
+          <input style={{ width: "100%" }} value={q} onChange={e => setQ(e.target.value)} placeholder="دوّر بالاسم أو الكود" autoFocus />
+          <p className="note">{q.trim() ? `${found.length}${found.length === 100 ? "+" : ""} نتيجة` : `${items.length} صنف`}</p>
+          <div className="pick">
+            {found.map(i => (
+              <div key={i.id} className={i.id === pickId ? "on" : ""} onClick={() => choose(i.id)}>
+                {i.name}
+                <div className="note" style={{ padding: 0, border: 0 }}>
+                  {parseNumber(i.unitPrice)?.gt(0) ? `${show(i.unitPrice)} ج` : "من غير سعر"} · {i.itemType} {i.itemCode}
+                </div>
+              </div>
+            ))}
+          </div>
+          <div className="row" style={{ marginTop: ".5rem" }}>
+            <label>الكمية<input className="ltr" inputMode="decimal" size={6} value={qty} onChange={e => setQty(e.target.value)} /></label>
+            <label>سعر الوحدة<input ref={priceRef} className="ltr" inputMode="decimal" size={8} value={price} onChange={e => setPrice(e.target.value)} /></label>
+            <label>خصم<input className="ltr" inputMode="decimal" size={6} value={discount} onChange={e => setDiscount(e.target.value)} /></label>
+          </div>
+          <label className="check" style={{ marginTop: ".4rem" }}><input type="checkbox" checked={savePrices} onChange={e => setSavePrices(e.target.checked)} /> احفظ السعر في الصنف للمرة الجاية</label>
+          <div className="row" style={{ marginTop: ".5rem" }}>
+            <button className="primary" onClick={add} disabled={!pickId}>ضيف للإيصال</button>
+            <button onClick={update} disabled={selected === null}>عدّل السطر المختار</button>
+            <button onClick={removeLine} disabled={selected === null}>شيل السطر</button>
+          </div>
+          {picked && <p className="note">المختار: {picked.name}</p>}
+          {pickId && parseNumber(qty) && (parseNumber(price) ?? parseNumber(picked?.unitPrice ?? "")) && (
+            <p className="note">السطر: {strip(parseNumber(qty)!)} × {show(parseNumber(price) ?? parseNumber(picked!.unitPrice)!)}</p>
+          )}
+        </div>
+      </div>
+    </>
+  );
+}

@@ -1,0 +1,113 @@
+import { useEffect, useMemo, useState } from "react";
+import { Defaults } from "../core/model";
+import { show, parseNumber, strip } from "../core/money";
+import type { CatalogItem } from "../core/catalog";
+import { api, matches } from "./api";
+
+const UNIT_TYPES = ["EA", "BOX", "KGM", "GRM", "LTR", "PCE"];
+
+interface Form {
+  id: string | null; name: string; itemType: string; itemCode: string; internalCode: string; unitType: string;
+  price: string; vat14: boolean; voiceAliases: string;
+}
+
+const emptyForm: Form = { id: null, name: "", itemType: "GS1", itemCode: "", internalCode: "", unitType: "EA", price: "", vat14: false, voiceAliases: "" };
+
+export function ItemsPage({ items, sold, reload }: { items: CatalogItem[]; sold: Record<string, string>; reload: () => Promise<void> }) {
+  const [q, setQ] = useState("");
+  const [f, setF] = useState<Form>(emptyForm);
+  const [msg, setMsg] = useState("");
+  const [err, setErr] = useState("");
+  const [busy, setBusy] = useState(false);
+
+  const found = useMemo(() => items.filter(i => !q.trim() || matches(`${i.name} ${i.itemCode} ${i.internalCode} ${i.voiceAliases}`, q)), [items, q]);
+  const noPrice = items.filter(i => !parseNumber(i.unitPrice)?.gt(0)).length;
+
+  const pick = (i: CatalogItem) => {
+    setF({ id: i.id, name: i.name, itemType: i.itemType, itemCode: i.itemCode, internalCode: i.internalCode, unitType: i.unitType,
+      price: i.unitPrice === "0" ? "" : i.unitPrice, vat14: i.taxes.some(t => t.taxType === "T1"), voiceAliases: i.voiceAliases });
+    setMsg(""); setErr("");
+  };
+  useEffect(() => { if (f.id && !items.some(i => i.id === f.id)) setF(emptyForm); }, [items, f.id]);
+
+  const save = async () => {
+    setBusy(true); setMsg(""); setErr("");
+    try {
+      const old = items.find(i => i.id === f.id);
+      const otherTaxes = (old?.taxes ?? []).filter(t => t.taxType !== "T1");
+      const body = {
+        name: f.name, itemType: f.itemType, itemCode: f.itemCode, internalCode: f.internalCode, unitType: f.unitType,
+        unitPrice: f.price.trim() || "0", taxes: f.vat14 ? [Defaults.vat14, ...otherTaxes] : otherTaxes, voiceAliases: f.voiceAliases,
+      };
+      const saved = old ? await api.updateItem({ ...old, ...body }) : await api.createItem(body);
+      await reload();
+      setF(fm => ({ ...fm, id: saved.id }));
+      setMsg("اتحفظ.");
+    } catch (e) { setErr((e as Error).message); }
+    finally { setBusy(false); }
+  };
+
+  const remove = async () => {
+    if (!f.id || !confirm(`تمسح "${f.name}"؟ الإيصالات اللي اتصدرت بيه مش هتتأثر.`)) return;
+    setBusy(true);
+    try { await api.deleteItem(f.id); await reload(); setF(emptyForm); setMsg("اتمسح الصنف."); }
+    catch (e) { setErr((e as Error).message); }
+    finally { setBusy(false); }
+  };
+
+  const set = <K extends keyof Form>(k: K, v: Form[K]) => setF({ ...f, [k]: v });
+
+  return (
+    <div className="split">
+      <div className="card">
+        <input style={{ width: "100%" }} value={q} onChange={e => setQ(e.target.value)} placeholder="دوّر بالاسم أو الكود" />
+        <p className="note">{items.length} صنف، منهم {noPrice} من غير سعر.{q.trim() ? ` ${found.length} نتيجة.` : ""}{found.length > 300 ? " ظاهر أول 300." : ""}</p>
+        <div className="list">
+          <table>
+            <thead><tr><th>الصنف</th><th>الكود</th><th className="num">السعر</th><th>الضريبة</th><th className="num">المباع</th></tr></thead>
+            <tbody>
+              {found.slice(0, 300).map(i => (
+                <tr key={i.id} className={"click" + (i.id === f.id ? " sel" : "")} onClick={() => pick(i)}>
+                  <td>{i.name}</td>
+                  <td className="ltr note">{i.itemType} {i.itemCode}</td>
+                  <td className="num">{parseNumber(i.unitPrice)?.gt(0) ? show(i.unitPrice) : <span className="warn">من غير سعر</span>}</td>
+                  <td className="note">{i.taxes.length ? i.taxes.map(t => `${t.taxType} ${strip(t.rate)}٪`).join(" + ") : "بدون"}</td>
+                  <td className="num">{sold[i.id] ?? ""}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      </div>
+
+      <div className="card">
+        <h2 style={{ marginTop: 0 }}>{f.id ? "تعديل الصنف" : "صنف جديد"}</h2>
+        <div style={{ display: "grid", gap: ".5rem" }}>
+          <label>الاسم<input value={f.name} onChange={e => set("name", e.target.value)} /></label>
+          <label>نوع الكود
+            <select value={f.itemType} onChange={e => set("itemType", e.target.value)}><option>GS1</option><option>EGS</option></select>
+          </label>
+          <label>كود الصنف عند المصلحة (GS1 أرقام، أو EGS بالشكل EG-RIN-كودك)<input className="ltr" value={f.itemCode} onChange={e => set("itemCode", e.target.value)} /></label>
+          <label>الكود الداخلي (اختياري)<input className="ltr" value={f.internalCode} onChange={e => set("internalCode", e.target.value)} /></label>
+          <label>الوحدة
+            <select value={f.unitType} onChange={e => set("unitType", e.target.value)}>{[...new Set([f.unitType, ...UNIT_TYPES])].map(u => <option key={u}>{u}</option>)}</select>
+          </label>
+          <label>السعر قبل الضريبة (جنيه)<input className="ltr" inputMode="decimal" value={f.price} onChange={e => set("price", e.target.value)} /></label>
+          <label className="check"><input type="checkbox" checked={f.vat14} onChange={e => set("vat14", e.target.checked)} /> عليه ضريبة قيمة مضافة 14٪ (T1 / V009)</label>
+          <label>أسماء بتتقال بالصوت (اختياري، مفصولة بفاصلة)<input value={f.voiceAliases} onChange={e => set("voiceAliases", e.target.value)} placeholder="مثلاً: بنادول احمر، بنادول اكسترا" /></label>
+          {f.id && (() => {
+            const it = items.find(i => i.id === f.id);
+            return it && parseNumber(it.lastCost)?.gt(0) ? <p className="note">آخر سعر شراء: {show(it.lastCost)} ج{it.lastCostDate ? ` (${it.lastCostDate.slice(0, 10)})` : ""}</p> : null;
+          })()}
+        </div>
+        <div className="row" style={{ marginTop: ".8rem" }}>
+          <button className="primary" onClick={save} disabled={busy}>حفظ</button>
+          <button onClick={() => { setF(emptyForm); setMsg("صنف جديد."); setErr(""); }}>صنف جديد</button>
+          {f.id && <button className="danger" onClick={remove} disabled={busy}>مسح</button>}
+        </div>
+        {msg && <p className="ok">{msg}</p>}
+        {err && <p className="warn">{err}</p>}
+      </div>
+    </div>
+  );
+}

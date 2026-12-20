@@ -5,10 +5,10 @@
   "type": "module",
   "scripts": {
     "dev": "node scripts/fixcase.mjs vite",
-    "build": "node scripts/fixcase.mjs \"tsc --noEmit -p . && vite build\"",
+    "build": "node scripts/fixcase.mjs \"npm run typecheck && vite build\"",
     "preview": "node scripts/fixcase.mjs vite preview",
     "test": "node scripts/fixcase.mjs vitest run",
-    "typecheck": "tsc --noEmit -p .",
+    "typecheck": "cf workers types && tsc --noEmit -p tsconfig.json && tsc --noEmit -p tsconfig.worker.json",
     "deploy": "npm run build && cf deploy --prebuilt"
   },
   "dependencies": {

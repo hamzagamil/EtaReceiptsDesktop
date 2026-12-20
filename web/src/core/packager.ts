@@ -80,10 +80,11 @@ function stampOf(now: Date): string {
 }
 
 /** بيعمل ملفات الـZIP في الذاكرة بالترتيب اللي لازم تترفع بيه. */
-export function buildZips(receipts: readonly ReceiptRecord[], now: Date, limits: UploadLimits = defaultLimits): ZipPackage[] {
+export function buildZips(receipts: readonly ReceiptRecord[], now: Date | string, limits: UploadLimits = defaultLimits): ZipPackage[] {
   if (receipts.length === 0) return [];
   const groups = groupIntoZips(splitIntoFiles(receipts, limits), limits);
-  const stamp = stampOf(now);
+  // ممكن يتبعت الختم جاهز (مثلاً بتوقيت القاهرة من الـWorker)
+  const stamp = typeof now === "string" ? now : stampOf(now);
   return groups.map((g, i) => {
     // الأسماء جوه كل ZIP بتبدأ من 001
     const files = g.map((f, j) => ({ ...f, name: `submission-${pad3(j + 1)}.json` }));

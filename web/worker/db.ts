@@ -1,0 +1,145 @@
+// التخزين في D1. الجداول بتتعمل لوحدها أول مرة، ورقم نسخة الـschema في جدول meta.
+import { defaultSettings, type AppSettings, type CatalogItem } from "../src/core/catalog";
+import type { ReceiptRecord } from "../src/core/model";
+
+const SCHEMA_VERSION = 1;
+
+const SCHEMA: string[] = [
+  `CREATE TABLE IF NOT EXISTS meta (key TEXT PRIMARY KEY, value TEXT NOT NULL)`,
+  `CREATE TABLE IF NOT EXISTS settings (key TEXT PRIMARY KEY, json TEXT NOT NULL)`,
+  `CREATE TABLE IF NOT EXISTS items (
+     id TEXT PRIMARY KEY,
+     name TEXT NOT NULL,
+     item_type TEXT NOT NULL,
+     item_code TEXT NOT NULL,
+     json TEXT NOT NULL,
+     updated_at TEXT NOT NULL)`,
+  `CREATE INDEX IF NOT EXISTS items_code ON items (item_type, item_code)`,
+  // seq = ترتيب الإصدار، وهو ترتيب السلسلة والرفع
+  `CREATE TABLE IF NOT EXISTS receipts (
+     seq INTEGER PRIMARY KEY AUTOINCREMENT,
+     uuid TEXT NOT NULL UNIQUE,
+     previous_uuid TEXT NOT NULL,
+     receipt_number TEXT NOT NULL UNIQUE,
+     issued_utc TEXT NOT NULL,
+     total_amount TEXT NOT NULL,
+     line_count INTEGER NOT NULL,
+     summary TEXT NOT NULL,
+     document_json TEXT NOT NULL,
+     exported_zip TEXT NOT NULL DEFAULT '',
+     exported_at TEXT NOT NULL DEFAULT '')`,
+  `CREATE INDEX IF NOT EXISTS receipts_zip ON receipts (exported_zip)`,
+];
+
+let ready: Promise<void> | null = null;
+
+/** بيتأكد إن الجداول موجودة (مرة واحدة لكل isolate). */
+export function ensureSchema(db: D1Database): Promise<void> {
+  ready ??= (async () => {
+    const row = await db.prepare(`SELECT value FROM meta WHERE key = 'schema'`).first<{ value: string }>().catch(() => null);
+    if (row && Number(row.value) >= SCHEMA_VERSION) return;
+    await db.batch([
+      ...SCHEMA.map(s => db.prepare(s)),
+      db.prepare(`INSERT INTO meta (key, value) VALUES ('schema', ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value`).bind(String(SCHEMA_VERSION)),
+    ]);
+  })().catch(e => { ready = null; throw e; });
+  return ready;
+}
+
+// ---------- الإعدادات ----------
+
+export async function getSettings(db: D1Database): Promise<AppSettings> {
+  const row = await db.prepare(`SELECT json FROM settings WHERE key = 'main'`).first<{ json: string }>();
+  return { ...defaultSettings(), ...(row ? (JSON.parse(row.json) as Partial<AppSettings>) : {}) };
+}
+
+export function saveSettingsStmt(db: D1Database, s: AppSettings): D1PreparedStatement {
+  return db.prepare(`INSERT INTO settings (key, json) VALUES ('main', ?) ON CONFLICT(key) DO UPDATE SET json = excluded.json`).bind(JSON.stringify(s));
+}
+
+// ---------- الأصناف ----------
+
+export async function listItems(db: D1Database): Promise<CatalogItem[]> {
+  const { results } = await db.prepare(`SELECT json FROM items ORDER BY name COLLATE NOCASE`).all<{ json: string }>();
+  return results.map(r => JSON.parse(r.json) as CatalogItem);
+}
+
+export async function getItem(db: D1Database, id: string): Promise<CatalogItem | null> {
+  const row = await db.prepare(`SELECT json FROM items WHERE id = ?`).bind(id).first<{ json: string }>();
+  return row ? (JSON.parse(row.json) as CatalogItem) : null;
+}
+
+export function saveItemStmt(db: D1Database, i: CatalogItem): D1PreparedStatement {
+  return db.prepare(`INSERT INTO items (id, name, item_type, item_code, json, updated_at) VALUES (?, ?, ?, ?, ?, ?)
+    ON CONFLICT(id) DO UPDATE SET name = excluded.name, item_type = excluded.item_type, item_code = excluded.item_code,
+      json = excluded.json, updated_at = excluded.updated_at`)
+    .bind(i.id, i.name, i.itemType, i.itemCode.trim(), JSON.stringify(i), new Date().toISOString());
+}
+
+/** D1 بيقبل لحد 100 statement في الـbatch تقريباً براحته؛ بنقسم الكبير. */
+export async function batchAll(db: D1Database, stmts: D1PreparedStatement[], size = 50): Promise<void> {
+  for (let i = 0; i < stmts.length; i += size) await db.batch(stmts.slice(i, i + size));
+}
+
+// ---------- الإيصالات ----------
+
+interface ReceiptRow {
+  seq: number; uuid: string; previous_uuid: string; receipt_number: string; issued_utc: string; total_amount: string;
+  line_count: number; summary: string; document_json: string; exported_zip: string; exported_at: string;
+}
+
+const toRecord = (r: ReceiptRow): ReceiptRecord & { seq: number } => ({
+  seq: r.seq, uuid: r.uuid, previousUuid: r.previous_uuid, receiptNumber: r.receipt_number, dateTimeIssuedUtc: r.issued_utc,
+  totalAmount: r.total_amount, lineCount: r.line_count, summary: r.summary, documentJson: r.document_json,
+  exportedZip: r.exported_zip, exportedAtUtc: r.exported_at,
+});
+
+const LIST_COLS = `seq, uuid, previous_uuid, receipt_number, issued_utc, total_amount, line_count, summary, '' AS document_json, exported_zip, exported_at`;
+
+/** الإيصالات من الأحدث للأقدم، من غير المستند نفسه (خفيفة). */
+export async function listReceipts(db: D1Database, limit = 200, beforeSeq?: number): Promise<(ReceiptRecord & { seq: number })[]> {
+  const q = beforeSeq
+    ? db.prepare(`SELECT ${LIST_COLS} FROM receipts WHERE seq < ? ORDER BY seq DESC LIMIT ?`).bind(beforeSeq, limit)
+    : db.prepare(`SELECT ${LIST_COLS} FROM receipts ORDER BY seq DESC LIMIT ?`).bind(limit);
+  return (await q.all<ReceiptRow>()).results.map(toRecord);
+}
+
+export async function getReceipt(db: D1Database, uuid: string): Promise<(ReceiptRecord & { seq: number }) | null> {
+  const r = await db.prepare(`SELECT * FROM receipts WHERE uuid = ?`).bind(uuid).first<ReceiptRow>();
+  return r ? toRecord(r) : null;
+}
+
+/** كل الإيصالات بالترتيب (للتحقق من السلسلة)، أو اللي في ZIP معين، أو اللي لسه ما اتحطتش في ZIP. */
+export async function receiptsInOrder(db: D1Database, filter: { zip?: string; pending?: boolean } = {}): Promise<(ReceiptRecord & { seq: number })[]> {
+  const q = filter.pending ? db.prepare(`SELECT * FROM receipts WHERE exported_zip = '' ORDER BY seq`)
+    : filter.zip !== undefined ? db.prepare(`SELECT * FROM receipts WHERE exported_zip = ? ORDER BY seq`).bind(filter.zip)
+      : db.prepare(`SELECT * FROM receipts ORDER BY seq`);
+  return (await q.all<ReceiptRow>()).results.map(toRecord);
+}
+
+export async function lastReceiptUuid(db: D1Database): Promise<string | null> {
+  const r = await db.prepare(`SELECT uuid FROM receipts ORDER BY seq DESC LIMIT 1`).first<{ uuid: string }>();
+  return r?.uuid ?? null;
+}
+
+export async function receiptNumberUsed(db: D1Database, n: string): Promise<boolean> {
+  return (await db.prepare(`SELECT 1 AS x FROM receipts WHERE receipt_number = ?`).bind(n).first()) !== null;
+}
+
+export function insertReceiptStmt(db: D1Database, r: ReceiptRecord): D1PreparedStatement {
+  return db.prepare(`INSERT INTO receipts (uuid, previous_uuid, receipt_number, issued_utc, total_amount, line_count, summary, document_json)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?)`)
+    .bind(r.uuid, r.previousUuid, r.receiptNumber, r.dateTimeIssuedUtc, r.totalAmount, r.lineCount, r.summary, r.documentJson);
+}
+
+export async function receiptStats(db: D1Database): Promise<{ total: number; pending: number; oldestPending: string | null }> {
+  const r = await db.prepare(`SELECT COUNT(*) AS total, SUM(exported_zip = '') AS pending,
+    MIN(CASE WHEN exported_zip = '' THEN issued_utc END) AS oldest FROM receipts`).first<{ total: number; pending: number | null; oldest: string | null }>();
+  return { total: r?.total ?? 0, pending: r?.pending ?? 0, oldestPending: r?.oldest ?? null };
+}
+
+export async function listZips(db: D1Database): Promise<{ name: string; receipts: number; exportedAt: string }[]> {
+  const { results } = await db.prepare(`SELECT exported_zip AS name, COUNT(*) AS receipts, MAX(exported_at) AS exportedAt
+    FROM receipts WHERE exported_zip <> '' GROUP BY exported_zip ORDER BY MAX(exported_at) DESC, exported_zip DESC`).all<{ name: string; receipts: number; exportedAt: string }>();
+  return results;
+}

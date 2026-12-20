@@ -1,18 +1,260 @@
 // الـWorker: الـAPI بتاع التطبيق. الصفحات (React) بتتخدم من نفس الـWorker كـstatic assets.
 import { Hono } from "hono";
-import { calculate } from "../src/core/eta";
-import { D, strip } from "../src/core/money";
-import { Defaults } from "../src/core/model";
+import { HTTPException } from "hono/http-exception";
+import { defaultSettings, itemProblems, newItem, settingsProblems, toLine, type AppSettings, type CatalogItem } from "../src/core/catalog";
+import { checkChain, importReceipt, issueReceipt, nextPreviousUuid } from "../src/core/book";
+import { buildZips } from "../src/core/packager";
+import { parseNumber } from "../src/core/money";
+import { PaymentMethods } from "../src/core/model";
+import { computeStock } from "../src/core/portal";
+import {
+  batchAll, ensureSchema, getItem, getReceipt, getSettings, insertReceiptStmt, lastReceiptUuid, listItems, listReceipts, listZips,
+  receiptNumberUsed, receiptStats, receiptsInOrder, saveItemStmt, saveSettingsStmt,
+} from "./db";
 
-const app = new Hono();
+type App = { Bindings: Env };
+const app = new Hono<App>().basePath("/api");
 
-app.get("/api/health", c => c.json({ ok: true, time: new Date().toISOString() }));
+const bad = (message: string, status: 400 | 404 | 409 = 400) => new HTTPException(status, { message });
 
-/** تجربة سريعة إن الحسابات شغالة على الـWorker: ?q=3&p=85 */
-app.get("/api/demo/total", c => {
-  const q = D(c.req.query("q") ?? "1"), p = D(c.req.query("p") ?? "0");
-  const r = calculate([{ description: "x", internalCode: "x", itemType: "EGS", itemCode: "EG-1-1", unitType: "EA", quantity: q, unitPrice: p, discountAmount: D(0), taxes: [Defaults.vat14] }]);
-  return c.json({ totalSales: strip(r.totalSales), tax: strip(r.taxTotals[0]?.[1] ?? 0), total: strip(r.totalAmount) });
+app.use(async (c, next) => { await ensureSchema(c.env.DB); await next(); });
+
+app.onError((err, c) => {
+  if (err instanceof HTTPException) return c.json({ error: err.message }, err.status);
+  console.error(err);
+  return c.json({ error: err instanceof Error ? err.message : String(err) }, 500);
+});
+
+app.get("/health", c => c.json({ ok: true, time: new Date().toISOString() }));
+
+// ===================== الإعدادات =====================
+
+const SETTING_KEYS = Object.keys(defaultSettings()) as (keyof AppSettings)[];
+
+/** بياخد الحقول المعروفة بس وبالنوع الصح. */
+function cleanSettings(body: unknown, base: AppSettings): AppSettings {
+  if (typeof body !== "object" || body === null) throw bad("الإعدادات لازم تبقى object");
+  const out: AppSettings = { ...base };
+  const src = body as Record<string, unknown>;
+  for (const k of SETTING_KEYS) {
+    if (!(k in src)) continue;
+    const v = src[k];
+    const def = defaultSettings()[k];
+    if (typeof def === "string") (out as unknown as Record<string, unknown>)[k] = String(v ?? "");
+    else if (typeof def === "number") {
+      const n = Number(v);
+      if (!Number.isInteger(n)) throw bad(`${k} لازم يبقى رقم صحيح`);
+      (out as unknown as Record<string, unknown>)[k] = n;
+    } else if (typeof def === "boolean") (out as unknown as Record<string, unknown>)[k] = Boolean(v);
+  }
+  return out;
+}
+
+app.get("/settings", async c => {
+  const s = await getSettings(c.env.DB);
+  return c.json({ settings: s, problems: settingsProblems(s), nextPreviousUuid: nextPreviousUuid(s, await lastReceiptUuid(c.env.DB)) });
+});
+
+app.put("/settings", async c => {
+  const s = cleanSettings(await c.req.json(), await getSettings(c.env.DB));
+  await saveSettingsStmt(c.env.DB, s).run();
+  return c.json({ settings: s, problems: settingsProblems(s), nextPreviousUuid: nextPreviousUuid(s, await lastReceiptUuid(c.env.DB)) });
+});
+
+/** الزق JSON إيصال من البوابة: بيملا بيانات البائع والسيريال وآخر UUID، واختياري يضيف الأصناف. */
+app.post("/settings/import", async c => {
+  const body = await c.req.json<{ text?: string; importItems?: boolean }>();
+  if (!body.text?.trim()) throw bad("الزق JSON الإيصال الأول");
+  let res;
+  try { res = await importReceipt(await getSettings(c.env.DB), body.text); }
+  catch (e) { throw bad("ما قدرتش أقرا الإيصال: " + (e as Error).message); }
+  const stmts = [saveSettingsStmt(c.env.DB, res.settings)];
+  let added = 0;
+  if (body.importItems) {
+    const existing = await listItems(c.env.DB);
+    for (const it of res.items) {
+      if (existing.some(x => x.itemType === it.itemType && x.itemCode.trim() === it.itemCode.trim())) continue;
+      stmts.push(saveItemStmt(c.env.DB, it));
+      existing.push(it);
+      added++;
+    }
+  }
+  await batchAll(c.env.DB, stmts);
+  return c.json({
+    settings: res.settings, problems: settingsProblems(res.settings), itemsAdded: added, itemsInReceipt: res.items.length,
+    uuid: res.uuid, receiptNumber: res.receiptNumber, status: res.status, uuidVerified: res.uuidVerified,
+  });
+});
+
+// ===================== الأصناف =====================
+
+app.get("/items", async c => {
+  const db = c.env.DB;
+  const [items, receipts] = await Promise.all([listItems(db), receiptsInOrder(db)]);
+  // الرصيد هيكمل لما الفواتير المستلمة تتنقل للويب؛ دلوقتي المباع بس
+  const stock = computeStock(items, [], receipts);
+  const sold = Object.fromEntries(stock.filter(s => s.item).map(s => [s.item!.id, s.sold.toFixed()]));
+  return c.json({ items, sold });
+});
+
+function cleanItem(body: unknown, id: string): CatalogItem {
+  if (typeof body !== "object" || body === null) throw bad("الصنف لازم يبقى object");
+  const b = body as Partial<CatalogItem>;
+  const price = parseNumber(String(b.unitPrice ?? "0"));
+  if (!price || price.lt(0)) throw bad("السعر مش رقم صحيح");
+  const taxes = Array.isArray(b.taxes) ? b.taxes.map(t => {
+    const r = parseNumber(String(t.rate));
+    if (!r) throw bad("نسبة الضريبة مش رقم");
+    return { taxType: String(t.taxType).trim(), subType: String(t.subType).trim(), rate: r.toFixed() };
+  }) : [];
+  return newItem({
+    id, name: String(b.name ?? "").trim(), itemType: String(b.itemType ?? "EGS"), itemCode: String(b.itemCode ?? "").trim(),
+    internalCode: String(b.internalCode ?? "").trim(), unitType: String(b.unitType ?? "EA").trim(), unitPrice: price.toFixed(), taxes,
+    voiceAliases: String(b.voiceAliases ?? "").trim(), supplierCodes: String(b.supplierCodes ?? ""), lastCost: String(b.lastCost ?? "0"),
+    lastCostDate: String(b.lastCostDate ?? ""),
+  });
+}
+
+async function saveItem(db: D1Database, item: CatalogItem, rin: string) {
+  const problems = itemProblems(item, rin);
+  if (problems.length > 0) throw bad(problems.join("، "));
+  const dup = await db.prepare(`SELECT id FROM items WHERE item_type = ? AND item_code = ? AND id <> ?`).bind(item.itemType, item.itemCode, item.id).first();
+  if (dup) throw bad("فيه صنف تاني بنفس الكود.", 409);
+  await saveItemStmt(db, item).run();
+  return item;
+}
+
+app.post("/items", async c => {
+  const s = await getSettings(c.env.DB);
+  return c.json(await saveItem(c.env.DB, cleanItem(await c.req.json(), newItem().id), s.rin), 201);
+});
+
+app.put("/items/:id", async c => {
+  const db = c.env.DB;
+  const old = await getItem(db, c.req.param("id"));
+  if (!old) throw bad("الصنف مش موجود", 404);
+  const body = { ...old, ...(await c.req.json<Partial<CatalogItem>>()) };
+  // أكواد الموردين وآخر سعر شراء بييجوا من المشتريات، مش من الفورم
+  const item = { ...cleanItem(body, old.id), supplierCodes: old.supplierCodes, lastCost: old.lastCost, lastCostDate: old.lastCostDate };
+  return c.json(await saveItem(db, item, (await getSettings(db)).rin));
+});
+
+app.delete("/items/:id", async c => {
+  const r = await c.env.DB.prepare(`DELETE FROM items WHERE id = ?`).bind(c.req.param("id")).run();
+  if (!r.meta.changes) throw bad("الصنف مش موجود", 404);
+  return c.json({ ok: true });
+});
+
+// ===================== الإيصالات =====================
+
+interface IssueBody {
+  lines: { itemId: string; quantity: string; unitPrice?: string | null; discount?: string | null }[];
+  buyer?: { name?: string; mobileNumber?: string };
+  paymentMethod?: string;
+  /** يحفظ السعر اللي اتكتب في الصنف للمرة الجاية. */
+  savePrices?: boolean;
+}
+
+app.post("/receipts", async c => {
+  const db = c.env.DB;
+  const body = await c.req.json<IssueBody>();
+  if (!Array.isArray(body.lines) || body.lines.length === 0) throw bad("الإيصال فاضي");
+  const payment = body.paymentMethod === PaymentMethods.Visa ? PaymentMethods.Visa : PaymentMethods.Cash;
+  const [settings, last] = await Promise.all([getSettings(db), lastReceiptUuid(db)]);
+
+  const priceUpdates: CatalogItem[] = [];
+  const lines = await Promise.all(body.lines.map(async (l, n) => {
+    const item = await getItem(db, String(l.itemId));
+    if (!item) throw bad(`السطر ${n + 1}: الصنف مش موجود`);
+    const q = parseNumber(String(l.quantity));
+    if (!q || q.lte(0)) throw bad(`السطر ${n + 1}: الكمية مش صحيحة`);
+    const price = l.unitPrice == null || l.unitPrice === "" ? null : parseNumber(String(l.unitPrice));
+    if (l.unitPrice && (!price || price.lt(0))) throw bad(`السطر ${n + 1}: السعر مش صحيح`);
+    const discount = l.discount ? parseNumber(String(l.discount)) : null;
+    if (l.discount && (!discount || discount.lt(0))) throw bad(`السطر ${n + 1}: الخصم مش صحيح`);
+    const unitPrice = price ?? parseNumber(item.unitPrice)!;
+    if (unitPrice.lte(0)) throw bad(`السطر ${n + 1}: "${item.name}" من غير سعر`);
+    if (body.savePrices && price && !price.eq(item.unitPrice)) priceUpdates.push({ ...item, unitPrice: price.toFixed() });
+    try { return toLine(item, q, discount ?? 0, settings.rin, unitPrice); }
+    catch (e) { throw bad((e as Error).message); }
+  }));
+
+  let issued;
+  try {
+    issued = await issueReceipt(settings, last, () => false, lines,
+      { type: "P", name: body.buyer?.name?.trim() || null, mobileNumber: body.buyer?.mobileNumber?.trim() || null }, payment);
+  } catch (e) { throw bad((e as Error).message); }
+  if (await receiptNumberUsed(db, issued.record.receiptNumber))
+    throw bad(`رقم الإيصال ${issued.record.receiptNumber} اتستخدم قبل كده. غيّر رقم الإيصال الجاي في الإعدادات.`, 409);
+
+  // الإيصال ورقم الإيصال الجاي في batch واحد (atomic). لو إيصال تاني اتصدر في نفس اللحظة، الرقم الـUNIQUE بيرفض التاني.
+  try {
+    await db.batch([insertReceiptStmt(db, issued.record), saveSettingsStmt(db, issued.settings), ...priceUpdates.map(i => saveItemStmt(db, i))]);
+  } catch (e) {
+    if (/UNIQUE/i.test(String(e))) throw bad("فيه إيصال تاني اتصدر في نفس اللحظة. جرّب تاني.", 409);
+    throw e;
+  }
+  return c.json(issued.record, 201);
+});
+
+app.get("/receipts", async c => {
+  const before = Number(c.req.query("before")) || undefined;
+  const [rows, stats] = await Promise.all([listReceipts(c.env.DB, 200, before), receiptStats(c.env.DB)]);
+  return c.json({ receipts: rows, stats });
+});
+
+app.get("/receipts/check-chain", async c => {
+  const all = await receiptsInOrder(c.env.DB);
+  return c.json({ count: all.length, problems: await checkChain(all) });
+});
+
+app.get("/receipts/:uuid", async c => {
+  const r = await getReceipt(c.env.DB, c.req.param("uuid"));
+  if (!r) throw bad("الإيصال مش موجود", 404);
+  return c.json(r);
+});
+
+// ===================== ZIP =====================
+
+/** ختم اسم الملف بتوقيت القاهرة: 20261220-183000 */
+function cairoStamp(d = new Date()): string {
+  const p = Object.fromEntries(new Intl.DateTimeFormat("en-GB", {
+    timeZone: "Africa/Cairo", year: "numeric", month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit", second: "2-digit", hourCycle: "h23",
+  }).formatToParts(d).map(x => [x.type, x.value]));
+  return `${p.year}${p.month}${p.day}-${p.hour}${p.minute}${p.second}`;
+}
+
+app.get("/zips", async c => c.json({ zips: await listZips(c.env.DB), stats: await receiptStats(c.env.DB) }));
+
+/** بيحط كل الإيصالات اللي لسه ما اتحطتش في ZIP في ملف ZIP أو أكتر (حسب حدود صفحة الرفع). */
+app.post("/zips", async c => {
+  const db = c.env.DB;
+  const pending = await receiptsInOrder(db, { pending: true });
+  if (pending.length === 0) return c.json({ zips: [] });
+  const now = new Date();
+  const zips = buildZips(pending, cairoStamp(now));
+  const at = now.toISOString().replace(/\.\d{3}Z$/, "Z");
+  const stmts = zips.flatMap(z => z.files.flatMap(f => f.receipts.map(r =>
+    db.prepare(`UPDATE receipts SET exported_zip = ?, exported_at = ? WHERE uuid = ? AND exported_zip = ''`).bind(z.name, at, r.uuid))));
+  await batchAll(db, stmts);
+  return c.json({ zips: zips.map(z => ({ name: z.name, receipts: z.receiptCount, files: z.files.length })) });
+});
+
+/** بيعيد بناء الـZIP من الإيصالات اللي اتسجلت فيه (نفس المحتوى كل مرة). */
+app.get("/zips/:name", async c => {
+  const name = c.req.param("name");
+  const receipts = await receiptsInOrder(c.env.DB, { zip: name });
+  if (receipts.length === 0) throw bad("الملف ده مش موجود", 404);
+  const [zip] = buildZips(receipts, "x");
+  return new Response(zip.bytes, {
+    headers: { "content-type": "application/zip", "content-disposition": `attachment; filename="${name.replace(/[^\w.-]/g, "_")}"` },
+  });
+});
+
+/** لو الرفع فشل: إيصالات الملف ده ترجع لقايمة الانتظار. */
+app.post("/zips/:name/return", async c => {
+  const r = await c.env.DB.prepare(`UPDATE receipts SET exported_zip = '', exported_at = '' WHERE exported_zip = ?`).bind(c.req.param("name")).run();
+  return c.json({ returned: r.meta.changes });
 });
 
 export default app;
