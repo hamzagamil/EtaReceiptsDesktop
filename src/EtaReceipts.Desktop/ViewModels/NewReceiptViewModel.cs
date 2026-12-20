@@ -68,6 +68,10 @@ public partial class NewReceiptViewModel : ObservableObject
     public NewReceiptViewModel(ReceiptBook book, SpeechToText stt, IUi ui, Action issued)
     {
         _book = book; _stt = stt; _ui = ui; _issued = issued;
+        _stt.Trace = m => Log.Info("Whisper: " + m);
+        AudioFile.Trace = m => Log.Info("Audio: " + m);
+        _ticker = new Avalonia.Threading.DispatcherTimer { Interval = TimeSpan.FromSeconds(1) };
+        _ticker.Tick += (_, _) => ShowStage();
         _payment = Payments[0];
         Refresh();
     }
@@ -207,6 +211,33 @@ public partial class NewReceiptViewModel : ObservableObject
     private VoiceModel Model => Enum.TryParse<VoiceModel>(_book.Settings.VoiceModel, out var m) ? m : VoiceModel.LargeV3Turbo;
 
     [ObservableProperty] private bool _needModel;
+    private readonly Avalonia.Threading.DispatcherTimer _ticker;
+    private CancellationTokenSource? _cts;
+    private string _stage = "";
+    private DateTime _stageStart;
+    private int _percent = -1;
+
+    private void Stage(string text)
+    {
+        _stage = text; _stageStart = DateTime.Now; _percent = -1;
+        Log.Info("Stage: " + text);
+        ShowStage();
+    }
+
+    private void ShowStage()
+    {
+        if (!VoiceBusy || _stage.Length == 0) return;
+        var secs = (int)(DateTime.Now - _stageStart).TotalSeconds;
+        VoiceNotes = $"{_stage} ({secs} ث{(_percent >= 0 ? $"، {_percent}٪" : "")})";
+    }
+
+    /// <summary>بيلغي القراءة أو التحويل اللي شغال.</summary>
+    [RelayCommand]
+    private void CancelVoice()
+    {
+        Log.Info("Voice cancelled by user");
+        _cts?.Cancel();
+    }
     [ObservableProperty] private string _downloadButtonText = "";
 
     /// <summary>آخر رسالة صوت (تنبيه أو حالة)، بتظهر في شريط تحت ما بيستخباش.</summary>
@@ -271,8 +302,9 @@ public partial class NewReceiptViewModel : ObservableObject
             return;
         }
         RecordButtonText = "ابدأ التسجيل";
-        await TranscribeAndApply(async () =>
+        await TranscribeAndApply(async _ =>
         {
+            Stage("بوقّف التسجيل");
             var wav = await _mic.StopAsync();
             Log.Info($"Recorded {wav.Length} bytes");
             return wav;
@@ -292,40 +324,70 @@ public partial class NewReceiptViewModel : ObservableObject
         catch (Exception e) { Problem("ما قدرتش أفتح شباك اختيار الملف: " + e.Message, e); return; }
         Log.Info("Picked audio: " + (path ?? "(cancelled)"));
         if (path is null) { VoiceNotes = "ما اخترتش ملف."; return; }
-        await TranscribeAndApply(() =>
+        await TranscribeAndApply(async ct =>
         {
-            VoiceNotes = $"بقرا {Path.GetFileName(path)}…";
-            return Task.Run(() => AudioFile.ToWhisperWav(path));
+            Stage($"بقرا {Path.GetFileName(path)}");
+            // القراءة في thread تاني، ولو علّقت أكتر من 90 ثانية بنسيبها ونطلع رسالة
+            using var timeout = CancellationTokenSource.CreateLinkedTokenSource(ct);
+            timeout.CancelAfter(TimeSpan.FromSeconds(90));
+            var work = Task.Run(() => AudioFile.ToWhisperWav(path, timeout.Token), timeout.Token);
+            try { return await work.WaitAsync(timeout.Token); }
+            catch (OperationCanceledException) when (!ct.IsCancellationRequested)
+            {
+                throw new TimeoutException("قراءة ملف الصوت أخدت أكتر من 90 ثانية ووقفتها. لو الملف فويس واتساب، جرّب تحطه mp3 أو حط ffmpeg.exe جنب التطبيق.");
+            }
         });
     }
 
-    private async Task TranscribeAndApply(Func<Task<byte[]>> getWav)
+    private async Task TranscribeAndApply(Func<CancellationToken, Task<byte[]>> getWav)
     {
         VoiceBusy = true;
+        _cts = new CancellationTokenSource();
+        var ct = _cts.Token;
+        _ticker.Start();
         try
         {
-            var wav = await getWav();
+            var wav = await getWav(ct);
+            var audioSecs = Math.Max(0, (wav.Length - 44) / 32000.0);
+            Log.Info($"Audio ready: {audioSecs:0.0}s");
             if (wav.Length < 16000) { Problem("الصوت قصير أوي أو فاضي (أقل من نص ثانية)."); VoiceNotes = ""; return; }
-            VoiceNotes = "بحوّل الكلام لنص… (أول مرة بتاخد وقت أطول عشان الموديل بيتحمّل)";
+
+            Stage(_stt.HasModel(Model) ? $"بحوّل {audioSecs:0} ثانية كلام لنص (أول مرة بتاخد وقت أطول عشان الموديل بيتحمّل)" : "بحوّل الكلام لنص");
             var prompt = string.Join("، ", _book.Items.Select(i => i.Name).Take(40));
             if (prompt.Length > 600) prompt = prompt[..600];
             var model = Model;
-            var sw = System.Diagnostics.Stopwatch.StartNew();
-            var text = await Task.Run(() => _stt.TranscribeAsync(model, wav, prompt));
-            Log.Info($"Transcribed {wav.Length} bytes in {sw.Elapsed.TotalSeconds:0.0}s, {text.Length} chars");
+            var progress = new Progress<int>(p => { _percent = p; ShowStage(); });
+            // حد أقصى: دقيقتين + 10 أضعاف طول الصوت
+            using var timeout = CancellationTokenSource.CreateLinkedTokenSource(ct);
+            timeout.CancelAfter(TimeSpan.FromSeconds(120 + audioSecs * 10));
+            var work = Task.Run(() => _stt.TranscribeAsync(model, wav, prompt, progress, timeout.Token), timeout.Token);
+            string text;
+            try { text = await work.WaitAsync(timeout.Token); }
+            catch (OperationCanceledException) when (!ct.IsCancellationRequested)
+            {
+                throw new TimeoutException("تحويل الكلام لنص أخد وقت أطول من اللازم ووقفته. جرّب موديل أصغر (Small) من الإعدادات.");
+            }
             Transcript = text;
             VoiceNotes = "";
             if (string.IsNullOrWhiteSpace(text)) { Problem("الموديل ما طلّعش أي كلام من الصوت ده."); return; }
             ApplyTranscript();
         }
-        catch (Exception e) { Problem("مشكلة في تحويل الكلام: " + e.Message, e); VoiceNotes = ""; }
-        finally { VoiceBusy = false; }
+        catch (OperationCanceledException) { VoiceNotes = ""; Problem("اتلغى."); }
+        catch (Exception e) { VoiceNotes = ""; Problem((e is TimeoutException ? "" : "مشكلة في تحويل الكلام: ") + e.Message, e); }
+        finally
+        {
+            _ticker.Stop();
+            _stage = "";
+            VoiceBusy = false;
+            _cts.Dispose(); _cts = null;
+        }
     }
 
     /// <summary>بيحلل النص (اللي اتسمع أو اللي اتكتب بإيدك) ويضيف السطور الكاملة.</summary>
     [RelayCommand]
     private void ApplyTranscript()
     {
+        if (string.IsNullOrWhiteSpace(Transcript) && VoiceBusy) return;
         if (string.IsNullOrWhiteSpace(Transcript)) { VoiceProblems = "مفيش كلام أحلله."; return; }
         var r = VoiceParser.Parse(Transcript, _book.Items);
         var added = 0;

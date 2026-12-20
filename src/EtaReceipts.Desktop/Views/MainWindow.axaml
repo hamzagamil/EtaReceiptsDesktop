@@ -181,12 +181,14 @@
             <StackPanel Orientation="Horizontal">
               <Button Content="{Binding RecordButtonText}" Command="{Binding ToggleRecordCommand}" IsEnabled="{Binding !VoiceBusy}"/>
               <Button Content="ارفع ملف صوت (ogg، mp3، m4a، wav…)" Command="{Binding UploadAudioCommand}" IsEnabled="{Binding !VoiceBusy}"/>
+              <Button Content="إلغاء" Command="{Binding CancelVoiceCommand}" IsVisible="{Binding VoiceBusy}"/>
             </StackPanel>
+            <ProgressBar IsIndeterminate="True" IsVisible="{Binding VoiceBusy}" Height="4"/>
             <Button Content="{Binding DownloadButtonText}" Command="{Binding DownloadModelCommand}" IsVisible="{Binding NeedModel}" IsEnabled="{Binding !VoiceBusy}" Classes="accent" HorizontalAlignment="Left"/>
             <TextBlock Classes="warn" Text="{Binding VoiceProblems}"/>
             <TextBlock Classes="note" Text="{Binding VoiceNotes}"/>
             <TextBox Text="{Binding Transcript}" AcceptsReturn="True" TextWrapping="Wrap" Height="70" Watermark="الكلام اللي اتسمع بيظهر هنا، وتقدر تكتب أو تعدّل بإيدك"/>
-            <Button Content="حلّل الكلام وضيف" Command="{Binding ApplyTranscriptCommand}" HorizontalAlignment="Left"/>
+            <Button Content="حلّل الكلام وضيف" Command="{Binding ApplyTranscriptCommand}" IsEnabled="{Binding !VoiceBusy}" HorizontalAlignment="Left"/>
             <Separator Margin="0,6"/>
             <TextBlock Classes="h" Text="ضيف صنف"/>
             <TextBox Text="{Binding Search}" Watermark="دوّر بالاسم أو الكود"/>

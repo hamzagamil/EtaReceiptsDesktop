@@ -19,21 +19,57 @@ public static class AudioFile
 {
     public static readonly string[] Extensions = ["ogg", "opus", "oga", "mp3", "m4a", "aac", "wav", "wma", "flac", "amr", "3gp", "webm", "mp4", "mkv"];
 
-    public static byte[] ToWhisperWav(string path)
+    /// <summary>سطر لكل خطوة، بيتكتب في الـlog بتاع التطبيق.</summary>
+    public static Action<string>? Trace { get; set; }
+
+    public static byte[] ToWhisperWav(string path, CancellationToken ct = default)
     {
         if (!File.Exists(path)) throw new FileNotFoundException("ملف الصوت مش موجود", path);
+        Trace?.Invoke($"Decode start: {Path.GetFileName(path)} ({new FileInfo(path).Length} bytes)");
+        var sw = Stopwatch.StartNew();
         var errors = new List<string>();
         try
         {
-            var decoded = DecodeManaged(path);
-            if (decoded is not null) return ToWav16kMono(decoded.Value.Samples, decoded.Value.Rate, decoded.Value.Channels);
+            // القراءة جوه التطبيق ليها مهلة لوحدها (45 ثانية)، ولو علّقت بنجرب ويندوز أو ffmpeg
+            using var local = CancellationTokenSource.CreateLinkedTokenSource(ct);
+            var task = Task.Run(() => DecodeManaged(path, local.Token), local.Token);
+            if (!task.Wait(TimeSpan.FromSeconds(45), ct))
+            {
+                local.Cancel();
+                throw new TimeoutException("القراءة جوه التطبيق علّقت أكتر من 45 ثانية");
+            }
+            var decoded = task.Result;
+            if (decoded is not null)
+            {
+                var secs = decoded.Value.Samples.Length / (double)decoded.Value.Rate / decoded.Value.Channels;
+                Trace?.Invoke($"Decoded ({decoded.Value.How}) {secs:0.0}s of audio, {decoded.Value.Rate}Hz x{decoded.Value.Channels}, in {sw.Elapsed.TotalSeconds:0.0}s");
+                if (secs < 0.3) throw new InvalidOperationException("الملف اتقرا بس طلع فاضي تقريباً");
+                return ToWav16kMono(decoded.Value.Samples, decoded.Value.Rate, decoded.Value.Channels);
+            }
         }
-        catch (Exception e) { errors.Add(e.Message); }
+        catch (OperationCanceledException) when (ct.IsCancellationRequested) { throw; }
+        catch (AggregateException ae) when (ae.InnerException is not null) { errors.Add(ae.InnerException.Message); Trace?.Invoke("Managed decode failed: " + ae.InnerException); }
+        catch (Exception e) { errors.Add(e.Message); Trace?.Invoke("Managed decode failed: " + e); }
+
+        // ويندوز نفسه (Media Foundation) ممكن يقرا ogg لو "Web Media Extensions" متسطبة
+        if (OperatingSystem.IsWindows() && errors.Count > 0)
+        {
+            try
+            {
+                using var r = new MediaFoundationReader(path);
+                var (smp, rate, ch) = ReadAll(r.ToSampleProvider(), ct);
+                Trace?.Invoke($"Decoded with Media Foundation: {smp.Length / (double)rate / ch:0.0}s");
+                return ToWav16kMono(smp, rate, ch);
+            }
+            catch (OperationCanceledException) { throw; }
+            catch (Exception e) { errors.Add("Windows: " + e.Message); Trace?.Invoke("Media Foundation failed: " + e.Message); }
+        }
 
         var ffmpeg = FindFfmpeg();
         if (ffmpeg is not null)
         {
-            try { return WithFfmpeg(ffmpeg, path); }
+            try { Trace?.Invoke("Trying ffmpeg: " + ffmpeg); return WithFfmpeg(ffmpeg, path, ct); }
+            catch (OperationCanceledException) { throw; }
             catch (Exception e) { errors.Add("ffmpeg: " + e.Message); }
         }
         throw new InvalidOperationException(
@@ -41,7 +77,7 @@ public static class AudioFile
             (errors.Count > 0 ? " (" + string.Join("؛ ", errors) + ")" : ""));
     }
 
-    private static (float[] Samples, int Rate, int Channels)? DecodeManaged(string path)
+    private static (float[] Samples, int Rate, int Channels, string How)? DecodeManaged(string path, CancellationToken ct)
     {
         var head = new byte[512];
         int n;
@@ -51,23 +87,25 @@ public static class AudioFile
         if (headText.StartsWith("OggS", StringComparison.Ordinal))
         {
             var opus = headText.IndexOf("OpusHead", StringComparison.Ordinal);
-            if (opus >= 0) return DecodeOpus(path, opus + 9 < n ? head[opus + 9] : 1);
-            if (headText.Contains("vorbis", StringComparison.Ordinal)) return DecodeVorbis(path);
+            if (opus >= 0) { var (a, b, c) = DecodeOpus(path, opus + 9 < n ? head[opus + 9] : 1, ct); return (a, b, c, "opus"); }
+            if (headText.Contains("vorbis", StringComparison.Ordinal)) { var (a, b, c) = DecodeVorbis(path, ct); return (a, b, c, "vorbis"); }
         }
         if (headText.StartsWith("RIFF", StringComparison.Ordinal))
         {
             using var r = new WaveFileReader(path);
-            return ReadAll(r.ToSampleProvider());
+            var (a, b, c) = ReadAll(r.ToSampleProvider(), ct);
+            return (a, b, c, "wav");
         }
         if (OperatingSystem.IsWindows())
         {
             using var r = new MediaFoundationReader(path);
-            return ReadAll(r.ToSampleProvider());
+            var (a, b, c) = ReadAll(r.ToSampleProvider(), ct);
+            return (a, b, c, "media foundation");
         }
         return null;
     }
 
-    private static (float[], int, int) DecodeOpus(string path, int channels)
+    private static (float[], int, int) DecodeOpus(string path, int channels, CancellationToken ct)
     {
         channels = Math.Clamp(channels, 1, 2);
         OpusCodecFactory.AttemptToUseNativeLibrary = false;
@@ -75,32 +113,48 @@ public static class AudioFile
         using var fs = File.OpenRead(path);
         var ogg = new OpusOggReadStream(decoder, fs);
         var all = new List<float>();
+        // حماية من اللف للأبد: المكتبة ممكن تفضل تقول فيه packets وهي مش بتطلّع حاجة لو الملف فيه حاجة غريبة
+        var emptyInARow = 0;
+        var maxSamples = 48000L * channels * 60 * 30; // نص ساعة صوت كحد أقصى
+        long lastPos = -1; var samePos = 0;
         while (ogg.HasNextPacket)
         {
+            ct.ThrowIfCancellationRequested();
             var pcm = ogg.DecodeNextPacket();
-            if (pcm is null) continue;
-            foreach (var s in pcm) all.Add(s / 32768f);
+            if (pcm is null || pcm.Length == 0)
+            {
+                if (++emptyInARow > 200) throw new InvalidOperationException("ملف opus ما بيطلّعش صوت" + (ogg.LastError is { Length: > 0 } le ? ": " + le : ""));
+            }
+            else
+            {
+                emptyInARow = 0;
+                foreach (var s in pcm) all.Add(s / 32768f);
+                if (all.Count > maxSamples) throw new InvalidOperationException("الملف أطول من نص ساعة");
+            }
+            var pos = ogg.PagePosition;
+            if (pos == lastPos) { if (++samePos > 5000) throw new InvalidOperationException("قراءة ملف opus واقفة في نفس المكان"); }
+            else { lastPos = pos; samePos = 0; }
         }
         if (all.Count == 0) throw new InvalidOperationException("ملف opus فاضي" + (ogg.LastError is { Length: > 0 } e ? ": " + e : ""));
         return (all.ToArray(), 48000, channels);
     }
 
-    private static (float[], int, int) DecodeVorbis(string path)
+    private static (float[], int, int) DecodeVorbis(string path, CancellationToken ct)
     {
         using var v = new VorbisReader(path);
         var all = new List<float>();
         var buf = new float[v.SampleRate * v.Channels];
         int read;
-        while ((read = v.ReadSamples(buf, 0, buf.Length)) > 0) all.AddRange(buf.AsSpan(0, read).ToArray());
+        while ((read = v.ReadSamples(buf, 0, buf.Length)) > 0) { ct.ThrowIfCancellationRequested(); all.AddRange(buf.AsSpan(0, read).ToArray()); }
         return (all.ToArray(), v.SampleRate, v.Channels);
     }
 
-    private static (float[], int, int) ReadAll(ISampleProvider p)
+    private static (float[], int, int) ReadAll(ISampleProvider p, CancellationToken ct = default)
     {
         var all = new List<float>();
         var buf = new float[p.WaveFormat.SampleRate * p.WaveFormat.Channels];
         int read;
-        while ((read = p.Read(buf, 0, buf.Length)) > 0) all.AddRange(buf.AsSpan(0, read).ToArray());
+        while ((read = p.Read(buf, 0, buf.Length)) > 0) { ct.ThrowIfCancellationRequested(); all.AddRange(buf.AsSpan(0, read).ToArray()); }
         return (all.ToArray(), p.WaveFormat.SampleRate, p.WaveFormat.Channels);
     }
 
@@ -144,16 +198,18 @@ public static class AudioFile
         return null;
     }
 
-    private static byte[] WithFfmpeg(string ffmpeg, string path)
+    private static byte[] WithFfmpeg(string ffmpeg, string path, CancellationToken ct)
     {
         var psi = new ProcessStartInfo(ffmpeg) { RedirectStandardOutput = true, RedirectStandardError = true, UseShellExecute = false, CreateNoWindow = true };
         foreach (var a in new[] { "-nostdin", "-loglevel", "error", "-i", path, "-vn", "-ar", "16000", "-ac", "1", "-f", "s16le", "-" })
             psi.ArgumentList.Add(a);
         using var p = Process.Start(psi) ?? throw new InvalidOperationException("ما اشتغلش");
         using var ms = new MemoryStream();
+        using var reg = ct.Register(() => { try { p.Kill(true); } catch { } });
         var err = p.StandardError.ReadToEndAsync();
         p.StandardOutput.BaseStream.CopyTo(ms);
         p.WaitForExit();
+        ct.ThrowIfCancellationRequested();
         if (p.ExitCode != 0 || ms.Length < 100) throw new InvalidOperationException(err.Result.Trim());
         // PCM خام 16 بت: نحوله لأرقام ونكتب WAV بهيدر سليم
         var raw = ms.ToArray();

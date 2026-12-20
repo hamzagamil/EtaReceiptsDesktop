@@ -63,21 +63,30 @@ public sealed class SpeechToText(string modelsFolder)
     /// <summary>
     /// بيحول ملف WAV (16kHz mono) لنص عربي. prompt = أسماء أصناف بتساعد الموديل يكتبها صح.
     /// </summary>
-    public async Task<string> TranscribeAsync(VoiceModel m, byte[] wav, string prompt, CancellationToken ct = default)
+    public Action<string>? Trace { get; set; }
+
+    public async Task<string> TranscribeAsync(VoiceModel m, byte[] wav, string prompt, IProgress<int>? progress = null, CancellationToken ct = default)
     {
         if (!HasModel(m)) throw new InvalidOperationException("ملف الموديل مش متنزل. نزّله من الإعدادات الأول.");
+        var sw = System.Diagnostics.Stopwatch.StartNew();
         if (_factory is null || _loaded != m)
         {
             _factory?.Dispose();
+            Trace?.Invoke($"Loading model {ModelPath(m)} ({new FileInfo(ModelPath(m)).Length / (1024 * 1024)} MB)");
             _factory = WhisperFactory.FromPath(ModelPath(m));
             _loaded = m;
+            Trace?.Invoke($"Model loaded in {sw.Elapsed.TotalSeconds:0.0}s; runtime: {WhisperFactory.GetRuntimeInfo()}");
         }
-        var builder = _factory.CreateBuilder().WithLanguage("ar").WithThreads(Math.Max(1, Environment.ProcessorCount - 1));
+        var threads = Math.Max(1, Environment.ProcessorCount - 1);
+        var builder = _factory.CreateBuilder().WithLanguage("ar").WithThreads(threads)
+            .WithProgressHandler(p => progress?.Report(p));
         if (!string.IsNullOrWhiteSpace(prompt)) builder = builder.WithPrompt(prompt);
+        Trace?.Invoke($"Transcribe start: {wav.Length} bytes wav, {threads} threads");
         await using var processor = builder.Build();
         using var ms = new MemoryStream(wav);
         var parts = new List<string>();
         await foreach (var seg in processor.ProcessAsync(ms, ct)) parts.Add(seg.Text.Trim());
+        Trace?.Invoke($"Transcribe done in {sw.Elapsed.TotalSeconds:0.0}s, {parts.Count} segments");
         return string.Join(" ", parts).Trim();
     }
 }
