@@ -1,0 +1,65 @@
+name: Deploy web app
+
+# كل push على main فيه تغيير في web/: اختبارات، typecheck، build، وبعدين نشر على Cloudflare لو كله عدّى.
+# ممكن تشغّله بإيدك كمان: Actions ← Deploy web app ← Run workflow.
+# محتاج repo secrets (Settings ← Secrets and variables ← Actions)، ومفيش أي مفتاح في الكود:
+#   CLOUDFLARE_API_TOKEN   توكن Cloudflare بأقل صلاحيات (Workers Scripts و D1 على حسابك بس)
+#   CLOUDFLARE_ACCOUNT_ID  رقم حساب Cloudflare
+# أسرار المصلحة و Access (ETA_*، ACCESS_*) فاضلة Worker secrets على Cloudflare، والنشر ما بيلمسهاش.
+on:
+  push:
+    branches: [main]
+    paths:
+      - "web/**"
+      - ".github/workflows/deploy-web.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+# نشر واحد في نفس الوقت؛ لو جه push جديد والقديم لسه في الطابور، القديم بيتلغي
+concurrency:
+  group: deploy-web
+  cancel-in-progress: false
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    defaults:
+      run:
+        working-directory: web
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: web/package-lock.json
+
+      - name: Install
+        run: npm ci
+
+      - name: Test
+        run: npm test
+
+      # typecheck + vite build (npm run build بيعمل الاتنين)
+      - name: Build
+        run: npm run build
+
+      - name: Check secrets
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+        run: |
+          if [ -z "$CLOUDFLARE_API_TOKEN" ] || [ -z "$CLOUDFLARE_ACCOUNT_ID" ]; then
+            echo "::error::Add CLOUDFLARE_API_TOKEN and CLOUDFLARE_ACCOUNT_ID as repository secrets (Settings > Secrets and variables > Actions)."
+            exit 1
+          fi
+
+      - name: Deploy
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+        run: npx cf deploy --prebuilt

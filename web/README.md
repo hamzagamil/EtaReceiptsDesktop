@@ -62,7 +62,20 @@ npm run deploy  # محتاج حساب Cloudflare (cf login)
 Access نفسه بيوقف أي طلب قبل ما يوصل للـWorker، والـWorker بيتأكد من توكن Access بنفسه (`worker/access.ts`)،
 ولو ACCESS_TEAM_DOMAIN أو ACCESS_AUD مش موجودين بيرفض كل حاجة.
 
-النشر العادي بعد أي تعديل: `npm run deploy` (الـsecrets بتفضل زي ما هي).
+النشر بيحصل لوحده مع كل push على main فيه تغيير في web/ (`.github/workflows/deploy-web.yml`):
+اختبارات، typecheck، build، وبعدين `cf deploy --prebuilt` لو كله عدّى. محتاج repo secrets بس:
+`CLOUDFLARE_API_TOKEN` (توكن بصلاحيات Workers Scripts و D1 و Account Settings قراءة، على الحساب ده بس) و`CLOUDFLARE_ACCOUNT_ID`.
+النشر من الجهاز لسه شغال: `npm run deploy` (الـsecrets بتفضل زي ما هي في الحالتين).
+
+### إشعارات المصلحة (Callback URL)
+المصلحة بتنادي `https://eta-receipts.hamzagamil.workers.dev/api/eta/callback` (وبتزود عليه `/ping` و`/notifications/receipts`
+و`/notifications/documents`) أول ما حالة إيصال أو فاتورة مستلمة تتغير (`worker/callback.ts`). المتابعة كل 10 دقايق فاضلة برضه.
+- الحماية بالمفتاح اللي بيتكتب في البوابة (API Key)، وعلى الـWorker كـsecret اسمه `ETA_CALLBACK_KEY`. من غيره كل النداءات بترجع 503.
+  حطه من غير ما يتكتب في الأمر نفسه: `npx wrangler secret put ETA_CALLBACK_KEY --name eta-receipts` (بيسألك عن القيمة).
+- العنوان ده بس مش ورا Access جوه الـWorker (`isCallbackPath` في `worker/index.ts`). في Cloudflare Zero Trust لازم application
+  من نوع self-hosted على `eta-receipts.hamzagamil.workers.dev/api/eta/callback` بسياسة Bypass (Everyone)، لأن الأضيق بيغلب.
+- نفس الإشعار ممكن ييجي أكتر من مرة: `deliveryId` بيتسجل في `eta_deliveries` والمكرر بيترد عليه 200 وبس.
+- الفواتير المستلمة الجديدة الـValid بتتجاب بسطورها وتدخل الأصناف والمخزون لوحدها (`eta_new_docs`، والباقي في الشغل الدوري).
 
 حساب الـERP بتاع المصلحة (مرة واحدة، من الترمينال في فولدر web، والقيمة بتتكتب في الترمينال بس):
 ```

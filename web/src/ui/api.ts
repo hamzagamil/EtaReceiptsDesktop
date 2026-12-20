@@ -46,6 +46,13 @@ async function call<T>(method: string, path: string, body?: unknown): Promise<T>
   return data as T;
 }
 
+export interface EtaNotifications {
+  url: string;
+  keySet: boolean;
+  pendingDocs: number;
+  last: { kind: string; count: number; receivedAt: string; result: Record<string, number> }[];
+}
+
 export const api = {
   settings: () => call<SettingsResponse>("GET", "/settings"),
   saveSettings: (s: AppSettings) => call<SettingsResponse>("PUT", "/settings", s),
@@ -94,6 +101,7 @@ export const api = {
   zipUrl: (name: string) => `/api/zips/${encodeURIComponent(name)}`,
 
   etaStatus: () => call<EtaStatus>("GET", "/eta/status"),
+  etaNotifications: () => call<EtaNotifications>("GET", "/eta/notifications"),
   etaTest: () => call<EtaTest>("POST", "/eta/test"),
 
   received: () => call<ReceivedResponse>("GET", "/received"),

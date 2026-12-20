@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import type { AppSettings } from "../core/catalog";
-import { api } from "./api";
+import { api, type EtaNotifications } from "./api";
 import { DesktopImport } from "./DesktopImport";
 
 type Field = [keyof AppSettings, string, boolean?];
@@ -18,6 +18,34 @@ const FIELDS: Field[] = [
   ["postalCode", "الرقم البريدي", true],
   ["receiptPrefix", "بادئة رقم الإيصال", true],
 ];
+
+const KIND: Record<string, string> = { receipts: "إيصالات", documents: "فواتير", documentpackages: "حزمة مستندات" };
+
+/** عنوان إشعارات المصلحة اللي بيتكتب في البوابة، وهل وصل حاجة. */
+function EtaCallback() {
+  const [n, setN] = useState<EtaNotifications | null>(null);
+  const [err, setErr] = useState("");
+  useEffect(() => { api.etaNotifications().then(setN).catch(e => setErr(e.message)); }, []);
+  return (
+    <div className="card">
+      <h2>إشعارات المصلحة</h2>
+      <p className="note">المصلحة بتبعت هنا أول ما حالة إيصال أو فاتورة مستلمة تتغير، بدل ما تستنى المتابعة كل 10 دقايق (اللي فاضلة شغالة برضه).
+        في بوابة المصلحة (إعدادات الـERP) اكتب العنوان ده في Callback URL، ونفس المفتاح اللي حاطه على الـWorker باسم ETA_CALLBACK_KEY في API Key.</p>
+      {err && <span className="warn">{err}</span>}
+      {n && <>
+        <label>Callback URL<input className="ltr" readOnly value={n.url} onFocus={e => e.target.select()} /></label>
+        <p className={n.keySet ? "ok" : "warn"}>{n.keySet ? "المفتاح متظبط على الـWorker." : "المفتاح لسه مش متظبط على الـWorker، فالمصلحة هتترفض لحد ما تحطه."}</p>
+        {n.last.length === 0 ? <p className="note">لسه ما وصلش ولا إشعار.</p> : (
+          <ul className="note">{n.last.map((l, i) => (
+            <li key={i}>{new Date(l.receivedAt).toLocaleString("ar-EG")}: {KIND[l.kind] ?? l.kind} ({l.count})
+              {l.result.updated ? `، اتحدث ${l.result.updated}` : ""}{l.result.queued ? `، ${l.result.queued} فاتورة جديدة` : ""}</li>
+          ))}</ul>
+        )}
+        {n.pendingDocs > 0 && <p className="note">{n.pendingDocs} فاتورة جديدة مستنية تتجاب سطورها (كل 10 دقايق).</p>}
+      </>}
+    </div>
+  );
+}
 
 export function SettingsPage({ onSaved }: { onSaved: () => void }) {
   const [s, setS] = useState<AppSettings | null>(null);
@@ -60,6 +88,7 @@ export function SettingsPage({ onSaved }: { onSaved: () => void }) {
 
   return (
     <>
+      <EtaCallback />
       <DesktopImport onDone={() => { void api.settings().then(load); onSaved(); }} />
       <div className="card">
         <h2>املا من إيصال قديم</h2>

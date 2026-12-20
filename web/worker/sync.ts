@@ -4,7 +4,7 @@
 //  2) لو البحث فشل أو رجّع صفر: Recent documents بأرقام الصفحات (نفس الفترات).
 //  3) سطور كل فاتورة جديدة: GET /api/v1.0/documents/{uuid}/raw، ولو ما نفعش /details.
 //  4) الأصناف: الجديد بيتضاف، والموجود بيتحدث آخر سعر شراء ليه.
-import { fixForeignCodes } from "../src/core/catalog";
+import { fixForeignCodes, type AppSettings, type CatalogItem } from "../src/core/catalog";
 import { fillFromDocument, mergeIntoCatalog, mergeSummaries, parseSearch, searchWindows, type ReceivedInvoice } from "../src/core/portal";
 import { etaConfigured, etaGet, type EtaEnv } from "./eta-api";
 import {
@@ -166,21 +166,8 @@ export async function stepJob(env: EtaEnv): Promise<SyncJob> {
         await batchAll(db, batch.map(i => saveReceivedStmt(db, i)));
         job.message = `بجيب أصناف الفواتير: ${job.linesDone + job.linesFailed} من ${job.linesTotal}`;
       } else {
-        const [items, received] = await Promise.all([listItems(db), listReceived(db)]);
-        const { added, updated } = mergeIntoCatalog(items, received, settings.rin);
+        const { added, updated } = await mergeCatalog(db, settings, job.found > 0);
         job.itemsAdded = added.length; job.itemsUpdated = updated.length;
-        // أصناف قديمة اتضافت بكود EGS بتاع المورد: تتربط بكود البائع لو اتلاقى (مرة واحدة، والجاي بيتعمل صح من الأول)
-        const fix = fixForeignCodes(items, settings.rin);
-        const fixedIds = new Set([...fix.changed, ...fix.merged.map(m => m.into)].map(i => i.id));
-        const removed = new Set(fix.merged.map(m => m.from.id));
-        const stmts = [
-          ...added.filter(i => !removed.has(i.id) && !fixedIds.has(i.id)).map(i => insertNewItemStmt(db, i)),
-          ...updated.filter(i => !removed.has(i.id) && !fixedIds.has(i.id)).map(i => saveItemStmt(db, i)),
-          ...items.filter(i => fixedIds.has(i.id)).map(i => saveItemStmt(db, i)),
-          ...[...removed].map(id => db.prepare(`DELETE FROM items WHERE id = ?`).bind(id)),
-        ];
-        if (job.found > 0) stmts.push(saveSettingsStmt(db, { ...settings, lastReceivedSyncUtc: new Date().toISOString().replace(/\.\d{3}Z$/, "Z") }));
-        await batchAll(db, stmts);
         job.phase = "done"; job.finishedAt = new Date().toISOString();
         job.message = `خلص: ${job.found} مستند مستلم (${job.added} جديد${job.statusChanged ? `، ${job.statusChanged} حالته اتغيرت` : ""}). ` +
           `اتجابت أصناف ${job.linesDone} فاتورة${job.linesFailed ? ` و${job.linesFailed} ما اتجابتش (هتتجرب تاني في الجلب الجاي)` : ""}. ` +
@@ -194,6 +181,28 @@ export async function stepJob(env: EtaEnv): Promise<SyncJob> {
   }
   await saveJob(db, job).run();
   return job;
+}
+
+/**
+ * الأصناف من الفواتير المستلمة: الجديد بيتضاف، والموجود بيتحدث آخر سعر شراء ليه.
+ * synced = جلب كامل خلص (بيحدّث «آخر جلب»).
+ */
+export async function mergeCatalog(db: D1Database, settings: AppSettings, synced: boolean): Promise<{ added: CatalogItem[]; updated: CatalogItem[] }> {
+  const [items, received] = await Promise.all([listItems(db), listReceived(db)]);
+  const { added, updated } = mergeIntoCatalog(items, received, settings.rin);
+  // أصناف قديمة اتضافت بكود EGS بتاع المورد: تتربط بكود البائع لو اتلاقى (مرة واحدة، والجاي بيتعمل صح من الأول)
+  const fix = fixForeignCodes(items, settings.rin);
+  const fixedIds = new Set([...fix.changed, ...fix.merged.map(m => m.into)].map(i => i.id));
+  const removed = new Set(fix.merged.map(m => m.from.id));
+  const stmts = [
+    ...added.filter(i => !removed.has(i.id) && !fixedIds.has(i.id)).map(i => insertNewItemStmt(db, i)),
+    ...updated.filter(i => !removed.has(i.id) && !fixedIds.has(i.id)).map(i => saveItemStmt(db, i)),
+    ...items.filter(i => fixedIds.has(i.id)).map(i => saveItemStmt(db, i)),
+    ...[...removed].map(id => db.prepare(`DELETE FROM items WHERE id = ?`).bind(id)),
+  ];
+  if (synced) stmts.push(saveSettingsStmt(db, { ...settings, lastReceivedSyncUtc: new Date().toISOString().replace(/\.\d{3}Z$/, "Z") }));
+  await batchAll(db, stmts);
+  return { added, updated };
 }
 
 export async function cancelJob(db: D1Database): Promise<SyncJob | null> {

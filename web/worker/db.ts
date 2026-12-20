@@ -3,7 +3,7 @@ import { defaultSettings, type AppSettings, type CatalogItem } from "../src/core
 import type { ReceiptRecord } from "../src/core/model";
 import type { ReceivedInvoice } from "../src/core/portal";
 
-const SCHEMA_VERSION = 5;
+const SCHEMA_VERSION = 6;
 
 const SCHEMA: string[] = [
   `CREATE TABLE IF NOT EXISTS meta (key TEXT PRIMARY KEY, value TEXT NOT NULL)`,
@@ -54,6 +54,15 @@ const SCHEMA: string[] = [
      submitted_at TEXT NOT NULL DEFAULT '',
      checked_at TEXT NOT NULL DEFAULT '')`,
   `CREATE INDEX IF NOT EXISTS receipt_eta_status ON receipt_eta (status, submission_uuid)`,
+  // v6: إشعارات المصلحة (worker/callback.ts): اللي اتعالج (عشان المكرر)، والفواتير الجديدة المستنية تتجاب
+  `CREATE TABLE IF NOT EXISTS eta_deliveries (
+     delivery_id TEXT PRIMARY KEY,
+     kind TEXT NOT NULL,
+     count INTEGER NOT NULL DEFAULT 0,
+     received_at TEXT NOT NULL,
+     result TEXT NOT NULL DEFAULT '{}')`,
+  `CREATE INDEX IF NOT EXISTS eta_deliveries_at ON eta_deliveries (received_at)`,
+  `CREATE TABLE IF NOT EXISTS eta_new_docs (uuid TEXT PRIMARY KEY, added_at TEXT NOT NULL, tries INTEGER NOT NULL DEFAULT 0, last_error TEXT NOT NULL DEFAULT '')`,
 ];
 
 let ready: Promise<void> | null = null;

@@ -18,6 +18,7 @@ import { apiUrl, EtaAuthFailed, EtaNotConfigured, etaConfigured, etaGet, etaPost
 import { applyApprovals, egsNumber, egsRequestBody, egsRequestProblems, etaError, nextEgsNumber, parseCodeRequests, parseGpc, suggestEgsRequest, usedEgsCodes, usedParents, type CodeRequest, type EgsRequestInput } from "../src/core/codes";
 import { ImportRefused, importItems, importReceived, importReceipts, importState } from "./importer";
 import { cancelJob, getJob, startJob, stepJob } from "./sync";
+import { callbackInfo, callbackRoutes, fetchNewDocs } from "./callback";
 import { cairoDate, findItem, isGoods, isValidDoc, lineKey, mergeCodes, quantitySign, unlinkSupplierCode, type ReceivedInvoice } from "../src/core/portal";
 import {
   listReceived, batchAll, ensureSchema, getItem, getReceipt, getSettings, insertReceiptStmt, lastReceiptUuid, listItems, listReceipts, listZips,
@@ -27,10 +28,15 @@ import {
 type App = { Bindings: Env };
 const app = new Hono<App>().basePath("/api");
 
+const CALLBACK_BASE = "/api/eta/callback";
+const isCallbackPath = (p: string) => p === CALLBACK_BASE || p.startsWith(`${CALLBACK_BASE}/`);
+
 const bad = (message: string, status: 400 | 404 | 409 = 400) => new HTTPException(status, { message });
 
 // كل الـAPI ورا Cloudflare Access (والتحقق قبل أي حاجة تانية، حتى قبل ما نلمس قاعدة البيانات)
+// ما عدا عنوان إشعارات المصلحة (/api/eta/callback/…): المصلحة هي اللي بتنادي، والحماية هناك بالمفتاح (worker/callback.ts)
 app.use(async (c, next) => {
+  if (isCallbackPath(c.req.path)) return next();
   try { await requireAccess(c.req.raw, c.env); }
   catch (e) {
     if (e instanceof AccessDenied) return c.json({ error: e.message }, e.status);
@@ -626,10 +632,12 @@ async function submitToEta(env: Env, opts: { uuids?: string[]; approved?: boolea
 }
 
 /** بيتابع الإيصالات اللي حالتها «اتبعتت» لحد ما المصلحة تقول Valid أو Invalid. */
-async function checkSubmissions(env: Env): Promise<{ checked: number; valid: number; invalid: number; waiting: number }> {
+async function checkSubmissions(env: Env, only?: string[]): Promise<{ checked: number; valid: number; invalid: number; waiting: number }> {
   const db = env.DB;
   await ensureSchema(db);
-  const { results } = await db.prepare(`SELECT DISTINCT submission_uuid FROM receipt_eta WHERE status = 'submitted' AND submission_uuid <> ''`).all<{ submission_uuid: string }>();
+  // only: submissions معينة (إشعار المصلحة قال إن فيها Invalid، فبنجيب الأسباب)
+  const results = only ? only.map(submission_uuid => ({ submission_uuid }))
+    : (await db.prepare(`SELECT DISTINCT submission_uuid FROM receipt_eta WHERE status = 'submitted' AND submission_uuid <> ''`).all<{ submission_uuid: string }>()).results;
   const out = { checked: 0, valid: 0, invalid: 0, waiting: 0 };
   if (!results.length || !posConfigured(env as PosEnv)) return out;
   const serial = (await getSettings(db)).deviceSerialNumber;
@@ -642,7 +650,7 @@ async function checkSubmissions(env: Env): Promise<{ checked: number; valid: num
       const stmts = d.receipts.map(x => {
         out.checked++;
         if (x.status === "valid") out.valid++; else if (x.status === "invalid") out.invalid++; else out.waiting++;
-        return db.prepare(`UPDATE receipt_eta SET status = ?, long_id = CASE WHEN ? <> '' THEN ? ELSE long_id END, errors = ?, checked_at = ? WHERE uuid = ?`)
+        return db.prepare(`UPDATE receipt_eta SET status = ?, long_id = CASE WHEN ? <> '' THEN ? ELSE long_id END, errors = ?, checked_at = ? WHERE uuid = ? AND status <> 'cancelled'`)
           .bind(x.status, x.longId, x.longId, JSON.stringify(x.status === "invalid" ? (x.errors.length ? x.errors : d.errors) : []), at, x.uuid);
       });
       await batchAll(db, stmts);
@@ -689,6 +697,8 @@ async function periodic(env: Env): Promise<Record<string, unknown>> {
   if (settings.autoSubmit && posConfigured(env as PosEnv))
     await step("submit", () => withSubmitLock(db, () => submitToEta(env)));
   await step("check", () => checkSubmissions(env));
+  // فواتير مستلمة جديدة الإشعارات قالت عليها وما اتجابتش لسه (worker/callback.ts)
+  if (etaConfigured(env)) await step("docs", () => fetchNewDocs(env, 10));
   return out;
 }
 
@@ -703,6 +713,13 @@ app.post("/eta/submit/check", async c => {
   if (!posConfigured(c.env as PosEnv)) throw bad(new PosNotConfigured().message);
   return c.json(await checkSubmissions(c.env));
 });
+
+// ===================== إشعارات المصلحة (callback) =====================
+// العنوان اللي بيتكتب في البوابة: https://<الـWorker>/api/eta/callback، والمصلحة بتزود عليه /ping و/notifications/…
+app.route("/eta/callback", callbackRoutes({ checkSubmissions }));
+
+/** عنوان الإشعارات، المفتاح متظبط ولا لأ، وآخر الإشعارات اللي وصلت. (ورا Access زي باقي الـAPI) */
+app.get("/eta/notifications", async c => c.json({ url: new URL(CALLBACK_BASE, c.req.url).toString(), ...(await callbackInfo(c.env)) }));
 
 // ===================== الـAPI الرسمي بتاع المصلحة (حساب ERP) =====================
 
