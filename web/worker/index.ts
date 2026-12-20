@@ -9,7 +9,7 @@ import { PaymentMethods } from "../src/core/model";
 import { computeStock } from "../src/core/portal";
 import { AccessDenied, requireAccess } from "./access";
 import { apiUrl, EtaAuthFailed, EtaNotConfigured, etaConfigured, etaGet, etaPost, etaToken } from "./eta-api";
-import { applyApprovals, egsRequestBody, egsRequestProblems, etaError, parseCodeRequests, parseGpc, usedParents, type CodeRequest, type EgsRequestInput } from "../src/core/codes";
+import { applyApprovals, egsNumber, egsRequestBody, egsRequestProblems, etaError, nextEgsNumber, parseCodeRequests, parseGpc, usedEgsCodes, usedParents, type CodeRequest, type EgsRequestInput } from "../src/core/codes";
 import { ImportRefused, importItems, importReceived, importReceipts, importState } from "./importer";
 import { cancelJob, getJob, startJob, stepJob } from "./sync";
 import { findItem, isGoods, isValidDoc, mergeCodes, quantitySign, unlinkSupplierCode } from "../src/core/portal";
@@ -387,9 +387,33 @@ async function refreshCodeRequests(env: Env): Promise<CodeState & { linked: stri
   return { ...next, linked: changed.map(i => i.name), added: added.length };
 }
 
+/**
+ * الرقم الداخلي لأكواد EGS: بيزيد بس وعمره ما يتكرر. آخر رقم اتحجز محفوظ في portal (egs_seq)،
+ * والرقم الجاي أكبر منه ومن كل رقم في الأصناف والطلبات (حتى المرفوضة).
+ */
+async function egsNext(db: D1Database, rin: string, state: CodeState): Promise<number> {
+  const [codes, seq] = await Promise.all([
+    db.prepare(`SELECT item_code FROM items WHERE item_type = 'EGS'`).all<{ item_code: string }>(),
+    db.prepare(`SELECT json FROM portal WHERE key = 'egs_seq'`).first<{ json: string }>(),
+  ]);
+  const last = seq ? Number((JSON.parse(seq.json) as { last?: number }).last ?? 0) : 0;
+  const used = usedEgsCodes(codes.results.map(r => ({ itemType: "EGS", itemCode: r.item_code })), state.requests, [...Object.values(state.pending), ...Object.values(state.rejected)]);
+  return nextEgsNumber(rin, used, last);
+}
+
+/** بيحجز الرقم n لو لسه أكبر من آخر رقم اتحجز (عملية واحدة في D1، فطلبين في نفس الوقت ما ياخدوش نفس الرقم). */
+async function reserveEgsNumber(db: D1Database, n: number): Promise<boolean> {
+  const [, upd] = await db.batch([
+    db.prepare(`INSERT OR IGNORE INTO portal (key, json) VALUES ('egs_seq', '{"last":0}')`),
+    db.prepare(`UPDATE portal SET json = json_object('last', ?1) WHERE key = 'egs_seq' AND CAST(json_extract(json, '$.last') AS INTEGER) < ?1 RETURNING key`).bind(n),
+  ]);
+  return (upd.results?.length ?? 0) > 0;
+}
+
 app.get("/codes/requests", async c => {
   const s = c.req.query("refresh") ? await refreshCodeRequests(c.env) : { ...(await codeState(c.env.DB)), linked: [] as string[], added: 0 };
-  return c.json({ ...s, parents: usedParents(s.requests) });
+  const rin = (await getSettings(c.env.DB)).rin;
+  return c.json({ ...s, parents: usedParents(s.requests), nextNumber: rin ? await egsNext(c.env.DB, rin, s) : null });
 });
 
 /** أكواد GPC (مستوى 4) بالاسم أو الرقم، من Search Published Codes. التوثيق مش بيقول نوع الكتالوج بالظبط، فبنجرب GPC وبعدين GS1. */
@@ -419,6 +443,14 @@ app.post("/codes/requests", async c => {
   if (problems.length) throw bad(problems.join("، "));
   const dup = await db.prepare(`SELECT name FROM items WHERE item_type = 'EGS' AND item_code = ? AND id <> ?`).bind(r.itemCode.trim(), item.id).first<{ name: string }>();
   if (dup) throw bad(`الكود ${r.itemCode} موجود بالفعل على صنف «${dup.name}»`, 409);
+  // الرقم الداخلي لازم يكون جديد: أكبر من كل رقم اتستخدم أو اتحجز، ونحجزه قبل ما نبعت
+  const n = egsNumber(settings.rin, r.itemCode)!;
+  const stateBefore = await codeState(db);
+  const next = await egsNext(db, settings.rin, stateBefore);
+  if (n < next || !(await reserveEgsNumber(db, n))) {
+    const again = await egsNext(db, settings.rin, stateBefore);
+    throw bad(`الرقم ${n} اتاخد أو أقل من آخر رقم اتستخدم. الرقم الجديد ${again}: راجع الطلب وابعته تاني.`, 409);
+  }
   const body = egsRequestBody(r);
   const res = await etaPost(c.env, "/api/v1.0/codetypes/requests/codes", body);
   const err = etaError(res.body);

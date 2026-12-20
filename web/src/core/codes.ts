@@ -24,7 +24,7 @@ export function egsRequestProblems(r: EgsRequestInput, rin: string): string[] {
   const prefix = `EG-${rin.trim()}-`;
   if (!rin.trim()) p.push("رقم التسجيل الضريبي فاضي في الإعدادات");
   else if (!r.itemCode.startsWith(prefix) || r.itemCode.length <= prefix.length) p.push(`الكود لازم يبدأ بـ ${prefix}`);
-  else if (!/^[A-Za-z0-9_-]+$/.test(r.itemCode.slice(prefix.length))) p.push("الجزء بتاعك من الكود حروف إنجليزي وأرقام بس");
+  else if (egsNumber(rin, r.itemCode) === null) p.push("الجزء بعد رقم التسجيل لازم يكون رقم داخلي (أرقام بس)");
   if (!/^\d{8}$/.test(r.parentCode.trim())) p.push("اختار كود GPC (مستوى 4، 8 أرقام)");
   if (!r.codeName.trim()) p.push("الاسم بالإنجليزي فاضي");
   else if (/[\u0600-\u06FF]/.test(r.codeName)) p.push("الاسم الإنجليزي فيه حروف عربي");
@@ -51,24 +51,41 @@ export function egsRequestBody(r: EgsRequestInput): { items: Record<string, stri
 
 const isArabic = (s: string) => /[\u0600-\u06FF]/.test(s);
 
+/** الرقم الداخلي في كود EG-رقم التسجيل-رقم، أو null لو الكود مش بتاع رقم التسجيل ده أو آخره مش رقم. */
+export function egsNumber(rin: string, code: string): number | null {
+  const prefix = `EG-${rin.trim()}-`, c = code.trim();
+  if (!rin.trim() || !c.startsWith(prefix)) return null;
+  const tail = c.slice(prefix.length);
+  return /^\d{1,12}$/.test(tail) ? Number(tail) : null;
+}
+
+/** أول رقم بنبدأ منه لو مفيش أكواد قبل كده. */
+export const EGS_FIRST = 1001;
+
 /**
- * طلب جاهز من الصنف: الكود EG-رقم التسجيل-كودك (الكود الداخلي لو حروف وأرقام ومش مستخدم، وإلا رقم جديد)،
+ * الرقم الداخلي الجاي لكود EGS جديد: أكبر من كل رقم استخدمته قبل كده، في أكوادك (المعتمدة والمتسجلة في الأصناف)،
+ * وفي كل طلب اتبعت (مستني أو اتوافق عليه أو اترفض)، وفي آخر رقم اتحجز. كده الرقم عمره ما يتكرر حتى لو الطلب اترفض.
+ */
+export function nextEgsNumber(rin: string, usedCodes: Iterable<string>, lastReserved = 0): number {
+  let max = Math.max(EGS_FIRST - 1, lastReserved);
+  for (const c of usedCodes) { const n = egsNumber(rin, c); if (n !== null && n > max) max = n; }
+  return max + 1;
+}
+
+/** كل أكواد EGS اللي اتشافت: أكواد الأصناف وكل الطلبات (عشان الرقم ما يتكررش). */
+export function usedEgsCodes(items: readonly Pick<CatalogItem, "itemType" | "itemCode">[], requests: readonly { itemCode: string }[] = [], extra: Iterable<string> = []): string[] {
+  return [...items.filter(i => i.itemType === "EGS").map(i => i.itemCode), ...requests.map(r => r.itemCode), ...extra].map(c => c.trim()).filter(Boolean);
+}
+
+/**
+ * طلب جاهز من الصنف: الكود EG-رقم التسجيل-رقم داخلي جديد (next من السيرفر، وإلا من الأصناف)،
  * والاسم في الخانة اللي تناسب لغته. الباقي البائع يكمّله ويراجعه.
  */
-export function suggestEgsRequest(item: CatalogItem, rin: string, items: readonly CatalogItem[], today: string, parentCode = ""): EgsRequestInput {
-  const prefix = `EG-${rin.trim()}-`;
-  const used = new Set(items.filter(i => i.itemType === "EGS").map(i => i.itemCode.trim()));
-  const internal = item.internalCode.trim();
-  let tail = /^[A-Za-z0-9_-]{1,30}$/.test(internal) && !used.has(prefix + internal) && !/^EG-/.test(internal) ? internal : "";
-  if (!tail) {
-    const nums = [...used].filter(c => c.startsWith(prefix)).map(c => Number(c.slice(prefix.length))).filter(n => Number.isInteger(n));
-    let n = (nums.length ? Math.max(...nums) : 1000) + 1;
-    while (used.has(prefix + n)) n++;
-    tail = String(n);
-  }
+export function suggestEgsRequest(item: CatalogItem, rin: string, items: readonly CatalogItem[], today: string, parentCode = "", next?: number): EgsRequestInput {
+  const n = next ?? nextEgsNumber(rin, usedEgsCodes(items));
   const names = [item.name, ...item.voiceAliases.split(/[,،]/)].map(s => s.trim()).filter(Boolean);
   return {
-    itemCode: prefix + tail, parentCode,
+    itemCode: `EG-${rin.trim()}-${n}`, parentCode,
     codeName: names.find(n => !isArabic(n)) ?? "",
     codeNameAr: names.find(isArabic) ?? "",
     activeFrom: today, description: "", descriptionAr: "", requestReason: "صنف بنبيعه في الصيدلية",

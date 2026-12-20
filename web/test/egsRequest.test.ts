@@ -1,9 +1,9 @@
 // طلب كود EGS: الجسم اللي بيتبعت، الاقتراح من الصنف، قراية الطلبات، وربط الصنف بعد الموافقة. من غير أي طلب حقيقي.
 import { describe, expect, it } from "vitest";
 import { newItem } from "../src/core/catalog";
-import { applyApprovals, egsRequestBody, egsRequestProblems, etaError, parseCodeRequests, parseGpc, suggestEgsRequest, usedParents } from "../src/core/codes";
+import { applyApprovals, egsNumber, egsRequestBody, egsRequestProblems, etaError, nextEgsNumber, parseCodeRequests, parseGpc, suggestEgsRequest, usedEgsCodes, usedParents } from "../src/core/codes";
 
-const RIN = "281378274";
+const RIN = "123456789";
 
 describe("EGS request", () => {
   it("builds the body exactly as the SDK documents it", () => {
@@ -25,7 +25,34 @@ describe("EGS request", () => {
     expect(s.itemCode).toBe(`EG-${RIN}-1930`);
     expect(s.codeName).toBe("DEVAROL S AMP. 200 K 1 2 ML");
     expect(s.codeNameAr).toBe("ديفارول");
-    expect(suggestEgsRequest(newItem({ name: "تايمر", internalCode: "12155" }), RIN, items, "2026-12-20").itemCode).toBe(`EG-${RIN}-12155`);
+    // الكود الداخلي للصنف مش بيتاخد: الرقم دايماً من التسلسل
+    expect(suggestEgsRequest(newItem({ name: "تايمر", internalCode: "12155" }), RIN, items, "2026-12-20").itemCode).toBe(`EG-${RIN}-1930`);
+    expect(suggestEgsRequest(dev, RIN, items, "2026-12-20", "", 2001).itemCode).toBe(`EG-${RIN}-2001`);
+  });
+});
+
+describe("رقم داخلي ما بيتكررش", () => {
+  it("بيقرا الرقم من كود رقم التسجيل بس", () => {
+    expect(egsNumber(RIN, `EG-${RIN}-1930`)).toBe(1930);
+    expect(egsNumber(RIN, `EG-${RIN}-A12`)).toBeNull();
+    expect(egsNumber(RIN, "EG-999999999-5000")).toBeNull();
+    expect(egsNumber("", `EG-${RIN}-1`)).toBeNull();
+  });
+
+  it("أكبر من كل الأكواد والطلبات (حتى المرفوضة) وآخر رقم اتحجز", () => {
+    const items = [newItem({ itemType: "EGS", itemCode: `EG-${RIN}-1005` }), newItem({ itemType: "GS1", itemCode: "6221050010809" })];
+    const requests = [{ itemCode: `EG-${RIN}-1010` }];
+    expect(nextEgsNumber(RIN, usedEgsCodes([], []))).toBe(1001);
+    expect(nextEgsNumber(RIN, usedEgsCodes(items, requests))).toBe(1011);
+    expect(nextEgsNumber(RIN, usedEgsCodes(items, requests, [`EG-${RIN}-1200`]))).toBe(1201);   // طلب اترفض
+    expect(nextEgsNumber(RIN, usedEgsCodes(items, requests), 1500)).toBe(1501);                  // اتحجز ولسه ما ظهرش
+    expect(nextEgsNumber(RIN, ["EG-999999999-9000", `EG-${RIN}-X9`], 0)).toBe(1001);            // مورد تاني أو كود مش رقم
+  });
+
+  it("الطلب لازم يكون برقم", () => {
+    const r = { itemCode: `EG-${RIN}-ABC`, parentCode: "10000451", codeName: "A", codeNameAr: "ا", activeFrom: "2026-12-20" };
+    expect(egsRequestProblems(r, RIN)).toEqual(["الجزء بعد رقم التسجيل لازم يكون رقم داخلي (أرقام بس)"]);
+    expect(egsRequestProblems({ ...r, itemCode: `EG-${RIN}-1931` }, RIN)).toEqual([]);
   });
 });
 

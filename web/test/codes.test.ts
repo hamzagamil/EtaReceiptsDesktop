@@ -3,7 +3,7 @@ import { describe, expect, it } from "vitest";
 import { egsTail, fixForeignCodes, isOwnCode, itemProblems, newItem, ownCodeFor, type CatalogItem } from "../src/core/catalog";
 import { mergeIntoCatalog, type ReceivedInvoice } from "../src/core/portal";
 
-const RIN = "281378274";
+const RIN = "123456789";
 const item = (p: Partial<CatalogItem>) => newItem({ unitType: "EA", taxes: [], unitPrice: "0", ...p });
 
 describe("own codes", () => {

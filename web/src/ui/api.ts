@@ -23,6 +23,8 @@ export interface ReceivedDetail extends ReceivedInvoice {
 export interface CodeRequestsResponse {
   requests: CodeRequest[]; pending: Record<string, string>; rejected: Record<string, string>; refreshedAt: string;
   parents: GpcCode[]; linked: string[]; added: number;
+  /** الرقم الداخلي الجاي لكود EGS جديد (null من غير رقم تسجيل). */
+  nextNumber: number | null;
 }
 export interface SettingsResponse { settings: AppSettings; problems: string[]; nextPreviousUuid: string }
 

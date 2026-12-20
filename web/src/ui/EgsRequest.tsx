@@ -24,9 +24,13 @@ export function EgsRequest({ item, items, rin, onClose, onSent }: {
   const [msg, setMsg] = useState("");
   const sending = useRef(false);
 
+  // الرقم الداخلي من السيرفر: أكبر من كل الأكواد والطلبات اللي قبل كده (حتى المرفوضة)، فما بيتكررش
+  const takeNumber = (s: CodeRequestsResponse) => { if (s.nextNumber) setF(x => ({ ...x, itemCode: `EG-${rin.trim()}-${s.nextNumber}` })); };
+
   useEffect(() => {
     api.codeRequests().then(s => {
       setState(s);
+      takeNumber(s);
       // أول كود GPC استخدمته قبل كده (المصلحة قبلته) كاقتراح
       if (s.parents[0]) setF(x => (x.parentCode ? x : { ...x, parentCode: s.parents[0].code }));
     }).catch(() => {});
@@ -56,7 +60,11 @@ export function EgsRequest({ item, items, rin, onClose, onSent }: {
       setReview(false);
       onSent();
       setState(await api.codeRequests());
-    } catch (e) { setErr((e as Error).message); }
+    } catch (e) {
+      setErr((e as Error).message);
+      // لو الرقم اتاخد: ناخد الرقم الجديد والطلب يرجع للمراجعة
+      try { const s = await api.codeRequests(); setState(s); takeNumber(s); setReview(false); } catch { /* الغلط الأصلي ظاهر */ }
+    }
     finally { setBusy(false); sending.current = false; }
   };
 
@@ -65,7 +73,7 @@ export function EgsRequest({ item, items, rin, onClose, onSent }: {
       <h3 style={{ marginTop: 0 }}>طلب كود EGS لـ«{item.name}»</h3>
       {pendingFor && <p className="note">فيه طلب للصنف ده بالكود <span className="ltr">{pendingFor}</span> مستني موافقة المصلحة.</p>}
       <div className="row">
-        <label>الكود<input className="ltr" size={28} value={f.itemCode} onChange={e => set("itemCode", e.target.value)} /></label>
+        <label>الكود (رقم التسجيل + رقم داخلي جديد، بيتحدد لوحده)<input className="ltr" size={28} value={f.itemCode} readOnly /></label>
         <label>من تاريخ<input className="ltr" type="date" value={f.activeFrom} onChange={e => set("activeFrom", e.target.value)} /></label>
       </div>
       <div className="row">
