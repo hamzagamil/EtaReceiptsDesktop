@@ -35,6 +35,12 @@ public sealed class PortalUploader : IAsyncDisposable
     // الصلاحية اللي البوابة نفسها بتبعتها مع طلباتها لما تكون مسجل. بتفضل في الذاكرة بس لحد ما المتصفح يتقفل.
     private string? _apiBase;
     private string? _apiAuth;
+    // صفحات الأكواد اللي البوابة نفسها طلبتها وانت بتتنقل فيها (زي تبويب All usage): المسار → آخر عنوان كامل
+    private readonly System.Collections.Concurrent.ConcurrentDictionary<string, Uri> _codeLists = new(StringComparer.OrdinalIgnoreCase);
+    // طلبات أكواد شفناها بس شكل ردها مش مفهوم (عشان تبعتها لو حاجة ناقصة). المسار بس، من غير بيانات.
+    private readonly System.Collections.Concurrent.ConcurrentDictionary<string, byte> _unknownCodePaths = new(StringComparer.OrdinalIgnoreCase);
+    public IReadOnlyCollection<string> UnknownCodePaths => _unknownCodePaths.Keys.Except(_codeLists.Keys, StringComparer.OrdinalIgnoreCase).ToList();
+    private const string ApprovedPath = "/api/v1.0/codetypes/requests/my";
 
     public bool IsOpen => _browser is { IsConnected: true };
     public string BrowserName { get; private set; } = "";
@@ -85,6 +91,21 @@ public sealed class PortalUploader : IAsyncDisposable
                 }
             }
             catch (UriFormatException) { }
+        };
+        _context.Response += async (_, resp) =>
+        {
+            try
+            {
+                if (resp.Request.Method != "GET" || resp.Status != 200) return;
+                var u = new Uri(resp.Url);
+                if (!u.Host.EndsWith("eta.gov.eg", StringComparison.OrdinalIgnoreCase)) return;
+                if (!u.AbsolutePath.Contains("/api/", StringComparison.OrdinalIgnoreCase) || !u.AbsolutePath.Contains("code", StringComparison.OrdinalIgnoreCase)) return;
+                if (!(resp.Headers.TryGetValue("content-type", out var ct) && ct.Contains("json", StringComparison.OrdinalIgnoreCase))) return;
+                var (codes, _) = PortalCodes.Parse(await resp.TextAsync());
+                if (codes.Count > 0) _codeLists[u.AbsolutePath] = u;
+                else _unknownCodePaths[u.AbsolutePath] = 0;
+            }
+            catch { /* أي رد مش مفهوم بنتجاهله */ }
         };
         var page = await _context.NewPageAsync();
         await page.GotoAsync(portalUrl, new() { WaitUntil = WaitUntilState.DOMContentLoaded, Timeout = 60_000 });
@@ -215,38 +236,77 @@ public sealed class PortalUploader : IAsyncDisposable
         throw new InvalidOperationException("مش لاقي خانة اختيار ملف في الصفحة. افتح صفحة Receipts ثم Upload Receipts وجرب تاني.");
     }
 
+    public sealed record CodeSource(string Path, int Pages, int Codes);
+
     /// <summary>
-    /// بيقرا كل الأكواد المعتمدة بتاعتك من البوابة (GET بس، ما بيغيرش حاجة):
-    /// GET {api}/api/v1.0/codetypes/requests/my?Status=Approved&amp;Ps=..&amp;Pn=..
-    /// بيستخدم نفس الصلاحية اللي البوابة بتبعتها بعد ما تسجل دخول، فلازم تكون فتحت أي صفحة جوه البوابة.
+    /// بيقرا أكوادك من البوابة (GET بس، ما بيغيرش حاجة):
+    ///  1) طلبات الأكواد المعتمدة: GET {api}/api/v1.0/codetypes/requests/my?Status=Approved
+    ///  2) أي قايمة أكواد تانية البوابة عرضتها وانت بتتنقل (زي تبويب All usage)، بكل صفحاتها.
+    /// بيستخدم نفس صلاحية الجلسة اللي البوابة بتبعتها بعد ما تسجل دخول.
     /// </summary>
-    public async Task<List<PortalCode>> FetchMyCodesAsync(IProgress<string>? progress = null)
+    public async Task<(List<PortalCode> Codes, List<CodeSource> Sources)> FetchMyCodesAsync(IProgress<string>? progress = null)
     {
         if (_context is null || !IsOpen) throw new InvalidOperationException("افتح البوابة وسجّل دخول الأول.");
         for (var i = 0; i < 20 && _apiAuth is null; i++) await Task.Delay(500);
         if (_apiAuth is null || _apiBase is null)
-            throw new InvalidOperationException("لسه ما شفتش البوابة بتكلم السيرفر بتاعها بعد الدخول. افتح أي صفحة جوه البوابة (زي صفحة الأكواد أو الإيصالات) وجرب تاني.");
+            throw new InvalidOperationException("لسه ما شفتش البوابة بتكلم السيرفر بتاعها بعد الدخول. افتح أي صفحة جوه البوابة (زي صفحة الأكواد) وجرب تاني.");
 
         var all = new List<PortalCode>();
-        var pageSize = 100;
-        for (var pn = 1; pn <= 500; pn++)
+        var sources = new List<CodeSource>();
+
+        var approved = new Uri($"{_apiBase}{ApprovedPath}?Status=Approved&Ps=100&Pn=1");
+        var (a, ap) = await ReadAllPagesAsync(approved, progress, "الأكواد المعتمدة");
+        all.AddRange(a);
+        sources.Add(new CodeSource(ApprovedPath, ap, a.Count));
+
+        foreach (var (path, url) in _codeLists.Where(x => !x.Key.Equals(ApprovedPath, StringComparison.OrdinalIgnoreCase)).ToList())
         {
-            var url = $"{_apiBase}/api/v1.0/codetypes/requests/my?Status=Approved&Ps={pageSize}&Pn={pn}";
-            var resp = await _context.APIRequest.GetAsync(url, new()
+            var (c, cp) = await ReadAllPagesAsync(url, progress, path);
+            all.AddRange(c);
+            sources.Add(new CodeSource(path, cp, c.Count));
+        }
+        return (all, sources);
+    }
+
+    private static readonly string[] PageKeys = ["Pn", "PageNumber", "pageIndex", "page", "pageNo"];
+    private static readonly string[] SizeKeys = ["Ps", "PageSize", "size", "limit", "pageLength"];
+
+    /// <summary>بيلف على صفحات نفس الطلب بتغيير رقم الصفحة بس، لحد ما الصفحات تخلص.</summary>
+    private async Task<(List<PortalCode>, int)> ReadAllPagesAsync(Uri template, IProgress<string>? progress, string label)
+    {
+        var query = System.Web.HttpUtility.ParseQueryString(template.Query);
+        string? pageKey = query.AllKeys.FirstOrDefault(k => k is not null && PageKeys.Contains(k, StringComparer.OrdinalIgnoreCase));
+        string? sizeKey = query.AllKeys.FirstOrDefault(k => k is not null && SizeKeys.Contains(k, StringComparer.OrdinalIgnoreCase));
+        pageKey ??= "Pn";
+        sizeKey ??= "Ps";
+        var startPage = int.TryParse(query[pageKey], out var sp) && sp == 0 ? 0 : 1;
+        var size = int.TryParse(query[sizeKey], out var sz) ? Math.Max(sz, 100) : 100;
+
+        var codes = new List<PortalCode>();
+        var pagesRead = 0;
+        for (var pn = startPage; pn < startPage + 500; pn++)
+        {
+            query[pageKey] = pn.ToString(System.Globalization.CultureInfo.InvariantCulture);
+            query[sizeKey] = size.ToString(System.Globalization.CultureInfo.InvariantCulture);
+            var url = new UriBuilder(template) { Query = query.ToString() }.Uri.ToString();
+            var resp = await _context!.APIRequest.GetAsync(url, new()
             {
-                Headers = new Dictionary<string, string> { ["Authorization"] = _apiAuth, ["Accept"] = "application/json", ["Accept-Language"] = "ar" },
+                Headers = new Dictionary<string, string> { ["Authorization"] = _apiAuth!, ["Accept"] = "application/json", ["Accept-Language"] = "ar" },
                 Timeout = 60_000,
             });
-            if (resp.Status == 400 && pn == 1 && pageSize > 10) { pageSize = 10; pn = 0; continue; }
+            if (resp.Status == 400 && pn == startPage && size > 10) { size = 10; pn--; continue; }
             if (resp.Status == 401 || resp.Status == 403)
                 throw new InvalidOperationException("البوابة رفضت الطلب (انتهت الجلسة أو مفيش صلاحية). سجّل دخول تاني وجرب.");
-            if (!resp.Ok) throw new InvalidOperationException($"البوابة ردت بـ{resp.Status} في صفحة {pn}.");
-            var (codes, pages) = PortalCodes.Parse(await resp.TextAsync());
-            all.AddRange(codes);
-            progress?.Report($"صفحة {pn}: {codes.Count} كود (المجموع {all.Count})");
-            if (codes.Count == 0 || (pages is int p && pn >= p) || (pages is null && codes.Count < pageSize)) break;
+            if (!resp.Ok) throw new InvalidOperationException($"البوابة ردت بـ{resp.Status} في {label} صفحة {pn}.");
+            var (page, pages) = PortalCodes.Parse(await resp.TextAsync());
+            pagesRead++;
+            // لو البوابة رجّعت نفس الصفحة تاني (مش بتفهم رقم الصفحة)، نوقف
+            if (page.Count > 0 && codes.Count >= page.Count && page.Select(x => x.ItemCode).SequenceEqual(codes.TakeLast(page.Count).Select(x => x.ItemCode))) break;
+            codes.AddRange(page);
+            progress?.Report($"{label}: صفحة {pagesRead}، {codes.Count} كود");
+            if (page.Count == 0 || (pages is int p && pn - startPage + 1 >= p) || (pages is null && page.Count < size)) break;
         }
-        return all;
+        return (codes, pagesRead);
     }
 
     public async ValueTask DisposeAsync()
@@ -254,6 +314,6 @@ public sealed class PortalUploader : IAsyncDisposable
         try { if (_context is not null) await _context.CloseAsync(); } catch { }
         try { if (_browser is not null) await _browser.CloseAsync(); } catch { }
         _playwright?.Dispose();
-        _context = null; _browser = null; _playwright = null; _apiAuth = null; _apiBase = null;
+        _context = null; _browser = null; _playwright = null; _apiAuth = null; _apiBase = null; _codeLists.Clear(); _unknownCodePaths.Clear();
     }
 }

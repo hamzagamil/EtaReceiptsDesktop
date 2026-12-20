@@ -150,14 +150,18 @@ public partial class ExportViewModel : ObservableObject
         {
             CodesMessage = "بقرا الأكواد من البوابة…";
             var progress = new Progress<string>(m => CodesMessage = "بقرا الأكواد من البوابة… " + m);
-            var codes = await _uploader.FetchMyCodesAsync(progress);
+            var (codes, sources) = await _uploader.FetchMyCodesAsync(progress);
             var added = PortalCodes.Merge(_book.Items, codes);
             if (added.Count > 0) _book.SaveItems();
             var s = _book.Settings;
             s.LastCodeSyncUtc = EtaFormat.Utc(DateTimeOffset.UtcNow);
             _book.SaveSettings(s);
+            var unique = codes.Select(c => c.ItemCode).Distinct().Count();
+            var from = string.Join("، ", sources.Select(x => $"{x.Path}: {x.Codes} كود في {x.Pages} صفحة"));
             CodesMessage = (auto ? "تحديث الأكواد التلقائي: " : "") +
-                $"البوابة فيها {codes.Count} كود معتمد، واتضاف منهم {added.Count} جديد لقايمة الأصناف." +
+                $"قريت {unique} كود مختلف من البوابة، واتضاف منهم {added.Count} جديد لقايمة الأصناف.\nالمصادر: {from}" +
+                (sources.Count == 1 ? "\nلو أكواد All usage مش ظاهرة، افتح تبويب All usage في البوابة مرة، وبعدها دوس التحديث تاني." : "") +
+                (_uploader.UnknownCodePaths.Count > 0 ? "\nطلبات أكواد ما فهمتش شكلها (ابعتهالي لو فيه أكواد ناقصة): " + string.Join("، ", _uploader.UnknownCodePaths) : "") +
                 (added.Count > 0 ? " الأصناف الجديدة سعرها صفر ووحدتها EA ومن غير ضريبة، فكمّلها من تبويب الأصناف." : "");
             if (added.Count > 0) ItemsChanged?.Invoke();
         }

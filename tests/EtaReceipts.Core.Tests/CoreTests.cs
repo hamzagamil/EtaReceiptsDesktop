@@ -232,3 +232,17 @@ public class PortalCodesTests
         Assert.Equal(3, pages);
     }
 }
+
+public class PortalCodesShapeTests
+{
+    [Fact]
+    public void PublishedCodesShapeAndOtherWrappers()
+    {
+        var (codes, pages) = PortalCodes.Parse("""{"data":{"items":[{"CodeLookupValue":"EG-1-9","codeNameSecondaryLang":"صنف","codeTypeNamePrimaryLang":"EGS","active":true}]},"totalPages":12}""");
+        Assert.Single(codes);
+        Assert.Equal("EG-1-9", codes[0].ItemCode);
+        Assert.Equal("EGS", codes[0].CodeType);
+        Assert.Equal("صنف", codes[0].Name);
+        Assert.Equal(12, pages);
+    }
+}

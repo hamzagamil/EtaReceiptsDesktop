@@ -255,7 +255,7 @@
           <TextBlock Classes="note" Text="لو فيه credentials.txt جنب التطبيق، بيسجّل الدخول بيه، وأي كود تحقق أو captcha عليك انت. الملف ده الباسورد فيه نص عادي على جهازك."/>
 
           <TextBlock Classes="h" Text="3. حدّث أكواد الأصناف من البوابة"/>
-          <TextBlock Classes="note" Text="بعد الدخول، التطبيق بيقرا كل أكوادك المعتمدة (GS1 و EGS) من البوابة ويضيف الجديد بس لقايمة الأصناف. الأصناف الموجودة ما بتتغيرش، وما بيتعملش أي تعديل على البوابة."/>
+          <TextBlock Classes="note" Text="بعد الدخول، التطبيق بيقرا أكوادك المعتمدة (GS1 و EGS)، وكمان أي قايمة أكواد فتحتها في البوابة زي تبويب All usage بكل صفحاتها، ويضيف الجديد بس لقايمة الأصناف. الأصناف الموجودة ما بتتغيرش، وما بيتعملش أي تعديل على البوابة."/>
           <Button Content="حدّث الأكواد من البوابة" Command="{Binding SyncCodesCommand}" IsEnabled="{Binding !Busy}" HorizontalAlignment="Left"/>
           <TextBlock Classes="ok" Text="{Binding CodesMessage}"/>
         </StackPanel>
