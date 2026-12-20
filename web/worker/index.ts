@@ -1,7 +1,7 @@
 // الـWorker: الـAPI بتاع التطبيق. الصفحات (React) بتتخدم من نفس الـWorker كـstatic assets.
 import { Hono } from "hono";
 import { HTTPException } from "hono/http-exception";
-import { defaultSettings, itemProblems, newItem, settingsProblems, toLine, type AppSettings, type CatalogItem } from "../src/core/catalog";
+import { combineItems, defaultSettings, fixForeignCodes, isOwnCode, itemProblems, newItem, settingsProblems, toLine, type AppSettings, type CatalogItem } from "../src/core/catalog";
 import { checkChain, importReceipt, issueReceipt, nextPreviousUuid } from "../src/core/book";
 import { buildZips } from "../src/core/packager";
 import { parseNumber } from "../src/core/money";
@@ -154,6 +154,36 @@ app.put("/items/:id", async c => {
   // أكواد الموردين وآخر سعر شراء بييجوا من المشتريات، مش من الفورم
   const item = { ...cleanItem(body, old.id), supplierCodes: old.supplierCodes, lastCost: old.lastCost, lastCostDate: old.lastCostDate };
   return c.json(await saveItem(db, item, (await getSettings(db)).rin));
+});
+
+/** الأصناف اللي كودها كود EGS بتاع مورد: تتربط بكود البائع (نفس الكود ببادئته أو الباركود)، أو يتشال الكود عشان يختار. */
+app.post("/items/fix-codes", async c => {
+  const db = c.env.DB;
+  const [items, settings] = await Promise.all([listItems(db), getSettings(db)]);
+  if (!settings.rin.trim()) throw bad("اكتب رقم التسجيل الضريبي في الإعدادات الأول");
+  const fix = fixForeignCodes(items, settings.rin);
+  const ids = new Set([...fix.changed, ...fix.merged.map(m => m.into)].map(i => i.id));
+  const removed = [...new Set(fix.merged.map(m => m.from.id))];
+  // المسح الأول عشان قيد الكود الـUNIQUE
+  await batchAll(db, [...removed.map(id => db.prepare(`DELETE FROM items WHERE id = ?`).bind(id)), ...items.filter(i => ids.has(i.id)).map(i => saveItemStmt(db, i))]);
+  return c.json({
+    merged: fix.merged.map(m => ({ from: m.from.name, into: m.into.name, code: m.into.itemCode })),
+    changed: fix.changed.filter(i => i.itemCode).map(i => ({ name: i.name, code: i.itemCode, type: i.itemType })),
+    needCode: fix.needCode.map(i => ({ id: i.id, name: i.name })),
+  });
+});
+
+/** بيدمج صنف (مثلاً جه بكود مورد) في صنف بكود البائع المعتمد: كل بياناته وأكواد الموردين بتتنقل، والأول بيتمسح. */
+app.post("/items/:id/merge-into/:target", async c => {
+  const db = c.env.DB;
+  const [from, into, settings] = await Promise.all([getItem(db, c.req.param("id")), getItem(db, c.req.param("target")), getSettings(db)]);
+  if (!from || !into) throw bad("الصنف مش موجود", 404);
+  if (from.id === into.id) throw bad("ده نفس الصنف");
+  if (!isOwnCode(into.itemType, into.itemCode, settings.rin)) throw bad(`"${into.name}" مش ليه كود معتمد باسمك`);
+  const fromKey = from.itemCode.trim() ? `${from.itemType.trim().toUpperCase()}:${from.itemCode.trim()}` : "";
+  const merged = combineItems(into, [{ ...from, supplierCodes: [from.supplierCodes, fromKey].filter(Boolean).join(",") }], true);
+  await batchAll(db, [db.prepare(`DELETE FROM items WHERE id = ?`).bind(from.id), saveItemStmt(db, merged)]);
+  return c.json(merged);
 });
 
 app.delete("/items/:id", async c => {

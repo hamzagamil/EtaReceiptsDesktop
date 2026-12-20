@@ -4,6 +4,7 @@
 //  2) لو البحث فشل أو رجّع صفر: Recent documents بأرقام الصفحات (نفس الفترات).
 //  3) سطور كل فاتورة جديدة: GET /api/v1.0/documents/{uuid}/raw، ولو ما نفعش /details.
 //  4) الأصناف: الجديد بيتضاف، والموجود بيتحدث آخر سعر شراء ليه.
+import { fixForeignCodes } from "../src/core/catalog";
 import { fillFromDocument, mergeIntoCatalog, mergeSummaries, parseSearch, searchWindows, type ReceivedInvoice } from "../src/core/portal";
 import { etaConfigured, etaGet, type EtaEnv } from "./eta-api";
 import {
@@ -166,9 +167,18 @@ export async function stepJob(env: EtaEnv): Promise<SyncJob> {
         job.message = `بجيب أصناف الفواتير: ${job.linesDone + job.linesFailed} من ${job.linesTotal}`;
       } else {
         const [items, received] = await Promise.all([listItems(db), listReceived(db)]);
-        const { added, updated } = mergeIntoCatalog(items, received);
+        const { added, updated } = mergeIntoCatalog(items, received, settings.rin);
         job.itemsAdded = added.length; job.itemsUpdated = updated.length;
-        const stmts = [...added.map(i => insertNewItemStmt(db, i)), ...updated.map(i => saveItemStmt(db, i))];
+        // أصناف قديمة اتضافت بكود EGS بتاع المورد: تتربط بكود البائع لو اتلاقى (مرة واحدة، والجاي بيتعمل صح من الأول)
+        const fix = fixForeignCodes(items, settings.rin);
+        const fixedIds = new Set([...fix.changed, ...fix.merged.map(m => m.into)].map(i => i.id));
+        const removed = new Set(fix.merged.map(m => m.from.id));
+        const stmts = [
+          ...added.filter(i => !removed.has(i.id) && !fixedIds.has(i.id)).map(i => insertNewItemStmt(db, i)),
+          ...updated.filter(i => !removed.has(i.id) && !fixedIds.has(i.id)).map(i => saveItemStmt(db, i)),
+          ...items.filter(i => fixedIds.has(i.id)).map(i => saveItemStmt(db, i)),
+          ...[...removed].map(id => db.prepare(`DELETE FROM items WHERE id = ?`).bind(id)),
+        ];
         if (job.found > 0) stmts.push(saveSettingsStmt(db, { ...settings, lastReceivedSyncUtc: new Date().toISOString().replace(/\.\d{3}Z$/, "Z") }));
         await batchAll(db, stmts);
         job.phase = "done"; job.finishedAt = new Date().toISOString();
