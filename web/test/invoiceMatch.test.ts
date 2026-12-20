@@ -1,6 +1,6 @@
 // مطابقة فاتورة الورق مع الفاتورة الإلكترونية وقراية سعر الجمهور. السطور هنا بنفس شكل ناتج Tesseract (كلمات بأماكنها).
 import { describe, expect, it } from "vitest";
-import { latinDigits, matchLines, numbersIn, percentsIn, rankInvoices, sellingPriceFromPublic, wordsToRows, mergeWords, type OcrLine } from "../src/core/invoiceMatch";
+import { latinDigits, matchLines, numbersIn, percentsIn, rankInvoices, splitGlued, sellingPriceFromPublic, wordsToRows, mergeWords, type OcrLine } from "../src/core/invoiceMatch";
 import type { ReceivedInvoice, ReceivedLine } from "../src/core/portal";
 
 /** سطر OCR من كلمات؛ كل كلمة عرضها 60 والمسافة بينهم 10 (x بيزيد من الشمال لليمين). */
@@ -137,5 +137,14 @@ describe("discount check", () => {
   });
   it("reads percentages in both orders and Arabic digits", () => {
     expect(percentsIn(row("20%", "%25", "٢٢٪", "14", "120%")).map(String)).toEqual(["20", "25", "22"]);
+  });
+});
+
+describe("glued numbers", () => {
+  it("splits cells read as one word and drops expiry dates", () => {
+    expect(splitGlued("21.6011.2030")).toEqual(["21.60"]);
+    expect(splitGlued("0.00060.0010.2029")).toEqual(expect.arrayContaining(["0.000", "60.00"]));
+    expect(splitGlued("38.40")).toEqual([]);
+    expect(numbersIn(row("21.6011.2030")).map(n => n.value.toString())).toEqual(["21.6"]);
   });
 });

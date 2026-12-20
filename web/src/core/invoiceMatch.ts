@@ -36,10 +36,36 @@ export function numbersIn(line: OcrLine): NumToken[] {
     if (/%/.test(t)) continue;
     // بنشيل علامات الترقيم حوالين الرقم بس؛ لو فيه حروف ملزوقة فيه (x12) مش رقم
     const m = t.replace(/^[^\p{L}\p{N}-]+|[^\p{L}\p{N}]+$/gu, "");
-    if (!/^-?(\d{1,3}(,\d{3})+|\d+)(\.\d+)?$/.test(m)) continue;
-    try { out.push({ value: D(m.replace(/,/g, "")), x: (w.x0 + w.x1) / 2, raw: m }); } catch { /* مش رقم */ }
+    if (/^-?(\d{1,3}(,\d{3})+|\d+)(\.\d+)?$/.test(m)) {
+      try { out.push({ value: D(m.replace(/,/g, "")), x: (w.x0 + w.x1) / 2, raw: m }); } catch { /* مش رقم */ }
+      continue;
+    }
+    // كذا خانة اتقروا كلمة واحدة (21.6011.2030 = 21.60 و 11.2030): بنقسمها
+    const parts = splitGlued(m);
+    parts.forEach((p, i) => out.push({ value: D(p), x: w.x0 + ((w.x1 - w.x0) * (i + 0.5)) / parts.length, raw: p }));
   }
   return out;
+}
+
+/**
+ * أرقام لازقة في بعض من غير مسافة: كل جزء رقم بعلامة عشرية وبعدها 2 أو 3 أرقام، أو تاريخ صلاحية شهر.سنة (11.2030).
+ * بيرجع أجزاء كل التقسيمات الممكنة (من غير تكرار)، والتواريخ بتتشال. فاضي لو مفيش تقسيم صحيح.
+ */
+export function splitGlued(t: string): string[] {
+  if (!/^[\d.]+$/.test(t) || (t.match(/\./g) ?? []).length < 2 || t.length > 40) return [];
+  const amount = /^\d{1,6}\.\d{2,3}$/, date = /^(0[1-9]|1[0-2])\.20\d{2}$/;
+  const found = new Set<string>();
+  const walk = (rest: string, acc: string[], depth: number): void => {
+    if (depth > 8 || found.size > 20) return;
+    if (!rest) { acc.forEach(a => found.add(a)); return; }
+    for (let len = Math.min(rest.length, 12); len >= 4; len--) {
+      const head = rest.slice(0, len);
+      if (date.test(head)) walk(rest.slice(len), acc, depth + 1);
+      if (amount.test(head)) walk(rest.slice(len), [...acc, head], depth + 1);
+    }
+  };
+  walk(t, [], 0);
+  return [...found];
 }
 
 /** بيضيف الكلمات الجديدة بس: كلمة بتغطي نفس مكان كلمة موجودة (أكتر من نصها) بتتساب. */
@@ -75,7 +101,7 @@ export function wordsToRows(words: readonly OcrWord[]): OcrLine[] {
       if (gap < -0.3 * mh || gap > 15 * mh || b.w.x0 <= a.w.x0) continue;
       const overlap = Math.min(a.w.y1, b.w.y1) - Math.max(a.w.y0, b.w.y0);
       // كلمة طويلة جداً (زي خط فاضل من الجدول) ما تربطش صفين ببعض
-      if (overlap < 0.5 * Math.min(a.h, b.h) || Math.max(a.h, b.h) > 3 * mh) continue;
+      if (overlap < 0.6 * Math.min(a.h, b.h) || Math.abs(a.cy - b.cy) > 0.45 * mh || Math.max(a.h, b.h) > 3 * mh) continue;
       const score = gap + 4 * Math.abs(a.cy - b.cy);
       if (score < bestGap) { bestGap = score; best = j; }
     }
