@@ -4,6 +4,7 @@ import { calculate } from "../core/eta";
 import { D, parseNumber, show, strip, ZERO } from "../core/money";
 import { PaymentMethods, type LineInput } from "../core/model";
 import { api, matches } from "./api";
+import { EgsRequest } from "./EgsRequest";
 
 interface Draft { key: number; itemId: string; quantity: string; price: string; discount: string; }
 
@@ -218,6 +219,7 @@ export function NewReceiptPage({ items, rin, settingsProblems, onIssued, onItems
 function CodePicker({ item, items, rin, busy, onPick }: { item: CatalogItem; items: CatalogItem[]; rin: string; busy: boolean; onPick: (to: CatalogItem) => void }) {
   const first = item.name.split(/\s+/).find(w => w.length >= 3) ?? "";
   const [q, setQ] = useState(first);
+  const [requesting, setRequesting] = useState(false);
   const own = useMemo(() => items.filter(i => i.id !== item.id && isOwnCode(i.itemType, i.itemCode, rin)), [items, item.id, rin]);
   const found = useMemo(() => (q.trim() ? own.filter(i => matches(`${i.name} ${i.itemCode} ${i.internalCode} ${i.voiceAliases}`, q)) : own).slice(0, 8), [own, q]);
   const code = item.itemCode.trim();
@@ -234,8 +236,11 @@ function CodePicker({ item, items, rin, busy, onPick }: { item: CatalogItem; ite
             <div className="note" style={{ padding: 0, border: 0 }}>{i.itemType} {i.itemCode}{parseNumber(i.unitPrice)?.gt(0) ? ` · ${show(i.unitPrice)} ج` : ""}</div>
           </div>
         ))}
-        {found.length === 0 && <div className="note">ما لقيتش. جرّب كلمة تانية، أو اجلب أكوادك من البوابة، أو اكتب كوده في تبويب الأصناف.</div>}
+        {found.length === 0 && <div className="note">ما لقيتش. جرّب كلمة تانية، أو اطلب له كود جديد من المصلحة.</div>}
       </div>
+      {requesting
+        ? <EgsRequest item={item} items={items} rin={rin} onClose={() => setRequesting(false)} onSent={() => {}} />
+        : <p className="note" style={{ marginTop: ".4rem" }}>مالوش كود معتمد خالص؟ <button onClick={() => setRequesting(true)}>اطلب له كود EGS من المصلحة</button> (الإيصال بيستنى لحد ما المصلحة توافق).</p>}
     </div>
   );
 }

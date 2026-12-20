@@ -69,16 +69,31 @@ export async function etaToken(env: EtaEnv, force = false): Promise<string> {
  * بيرجع الحالة والنص؛ اللي بينادي بيقرر يعمل إيه مع 403/404.
  */
 export async function etaGet(env: EtaEnv, path: string): Promise<{ status: number; body: string }> {
+  return etaSend(env, "GET", path);
+}
+
+/**
+ * POST بـJSON (زي طلب كود EGS). نفس التجديد مع 401 والاستنى مع 429 (الاتنين معناهم إن الطلب ما اتنفذش).
+ * بيرجع النص كامل عشان الغلطات اللي بتيجي بـ200.
+ */
+export async function etaPost(env: EtaEnv, path: string, body: unknown): Promise<{ status: number; body: string }> {
+  return etaSend(env, "POST", path, body);
+}
+
+async function etaSend(env: EtaEnv, method: "GET" | "POST", path: string, json?: unknown): Promise<{ status: number; body: string }> {
   let token = await etaToken(env);
   for (let attempt = 0; ; attempt++) {
-    const r = await fetch(`${apiUrl(env)}${path}`, { headers: { authorization: `Bearer ${token}`, accept: "application/json", "accept-language": "ar" } });
+    const headers: Record<string, string> = { authorization: `Bearer ${token}`, accept: "application/json", "accept-language": "ar" };
+    if (json !== undefined) headers["content-type"] = "application/json";
+    const r = await fetch(`${apiUrl(env)}${path}`, { method, headers, body: json === undefined ? undefined : JSON.stringify(json) });
     if (r.status === 401 && attempt === 0) { token = await etaToken(env, true); continue; }
+    // 429 معناه الطلب اترفض قبل ما يتنفذ (حد الطلبات)، فإعادته آمنة حتى للـPOST
     if (r.status === 429 && attempt < 3) {
       const wait = Math.min(Number(r.headers.get("retry-after")) || 3, 10);
       await new Promise(res => setTimeout(res, wait * 1000));
       continue;
     }
-    return { status: r.status, body: r.ok ? await r.text() : (await r.text()).slice(0, 500) };
+    return { status: r.status, body: r.ok || method === "POST" ? await r.text() : (await r.text()).slice(0, 500) };
   }
 }
 

@@ -8,10 +8,11 @@ import { parseNumber } from "../src/core/money";
 import { PaymentMethods } from "../src/core/model";
 import { computeStock } from "../src/core/portal";
 import { AccessDenied, requireAccess } from "./access";
-import { apiUrl, EtaAuthFailed, EtaNotConfigured, etaConfigured, etaGet, etaToken } from "./eta-api";
+import { apiUrl, EtaAuthFailed, EtaNotConfigured, etaConfigured, etaGet, etaPost, etaToken } from "./eta-api";
+import { applyApprovals, egsRequestBody, egsRequestProblems, etaError, parseCodeRequests, parseGpc, usedParents, type CodeRequest, type EgsRequestInput } from "../src/core/codes";
 import { ImportRefused, importItems, importReceived, importReceipts, importState } from "./importer";
 import { cancelJob, getJob, startJob, stepJob } from "./sync";
-import { findItem, isGoods, isValidDoc, quantitySign } from "../src/core/portal";
+import { findItem, isGoods, isValidDoc, mergeCodes, quantitySign } from "../src/core/portal";
 import {
   listReceived, batchAll, ensureSchema, getItem, getReceipt, getSettings, insertReceiptStmt, lastReceiptUuid, listItems, listReceipts, listZips,
   receiptNumberUsed, receiptStats, receiptsInOrder, saveItemStmt, saveSettingsStmt, insertNewItemStmt,
@@ -337,6 +338,86 @@ app.post("/eta/test", async c => {
     message: r.status === 200 ? "الاتصال شغال: المصلحة قبلت حساب الـERP وردت على الـAPI."
       : `التوكن اتاخد، بس الـAPI رد بـ${r.status}: ${r.body.slice(0, 200)}`,
   });
+});
+
+// ===================== طلبات أكواد EGS =====================
+// الطلب بيتبعت بس لما البائع يدوس «ابعت» بعد ما يراجعه. بعد الموافقة الصنف بياخد الكود لوحده مع التحديث.
+
+interface CodeState { requests: CodeRequest[]; pending: Record<string, string>; rejected: Record<string, string>; refreshedAt: string }
+
+async function codeState(db: D1Database): Promise<CodeState> {
+  const row = await db.prepare(`SELECT json FROM portal WHERE key = 'egs_requests'`).first<{ json: string }>();
+  return { requests: [], pending: {}, rejected: {}, refreshedAt: "", ...(row ? JSON.parse(row.json) as Partial<CodeState> : {}) };
+}
+const saveCodeState = (db: D1Database, s: CodeState) =>
+  db.prepare(`INSERT INTO portal (key, json) VALUES ('egs_requests', ?) ON CONFLICT(key) DO UPDATE SET json = excluded.json`).bind(JSON.stringify(s));
+
+/** طلباتي من المصلحة (لحد 5 صفحات × 100، الأحدث الأول)، وربط الأصناف اللي طلباتها اتوافق عليها. */
+async function refreshCodeRequests(env: Env): Promise<CodeState & { linked: string[]; added: number }> {
+  const db = env.DB;
+  const state = await codeState(db);
+  const all: CodeRequest[] = [];
+  for (let pn = 1; pn <= 5; pn++) {
+    const r = await etaGet(env, `/api/v1.0/codetypes/requests/my?Ps=100&Pn=${pn}&OrderDirections=Descending`);
+    if (r.status !== 200) throw bad(`المصلحة ردت بـ${r.status} على طلب «طلباتي»: ${r.body.slice(0, 200)}`);
+    const page = parseCodeRequests(r.body);
+    all.push(...page);
+    if (page.length < 100) break;
+  }
+  const items = await listItems(db);
+  const { changed, done, rejected } = applyApprovals(items, state.pending, all);
+  // الأكواد المعتمدة اللي مش على أي صنف (مثلاً اتطلبت من البوابة) بتتضاف أصناف جديدة، زي مزامنة الأكواد في الديسكتوب
+  const added = mergeCodes(items, all.filter(r => r.status.toLowerCase() === "approved")
+    .map(r => ({ codeType: "EGS", itemCode: r.itemCode, name: r.codeName, status: r.status, active: r.active })));
+  const pending = Object.fromEntries(Object.entries(state.pending).filter(([id]) => !(id in done) && !(id in rejected)));
+  const next: CodeState = { requests: all, pending, rejected: { ...state.rejected, ...rejected }, refreshedAt: new Date().toISOString() };
+  await batchAll(db, [...changed.map(i => saveItemStmt(db, i)), ...added.map(i => insertNewItemStmt(db, i)), saveCodeState(db, next)]);
+  return { ...next, linked: changed.map(i => i.name), added: added.length };
+}
+
+app.get("/codes/requests", async c => {
+  const s = c.req.query("refresh") ? await refreshCodeRequests(c.env) : { ...(await codeState(c.env.DB)), linked: [] as string[], added: 0 };
+  return c.json({ ...s, parents: usedParents(s.requests) });
+});
+
+/** أكواد GPC (مستوى 4) بالاسم أو الرقم، من Search Published Codes. التوثيق مش بيقول نوع الكتالوج بالظبط، فبنجرب GPC وبعدين GS1. */
+app.get("/codes/gpc", async c => {
+  const q = (c.req.query("q") ?? "").trim();
+  if (q.length < 2) throw bad("اكتب حرفين على الأقل");
+  const param = /^\d+$/.test(q) ? `CodeLookupValue=${encodeURIComponent(q)}` : `CodeName=${encodeURIComponent(q)}`;
+  const tried: string[] = [];
+  for (const path of [`/api/v1.0/codetypes/GPC/codes?${param}&OnlyActive=true&Ps=30&Pn=1`, `/api/v1.0/codetypes/GS1/codes?${param}&CodeTypeLevelNumber=4&OnlyActive=true&Ps=30&Pn=1`]) {
+    const r = await etaGet(c.env, path);
+    tried.push(`${path.split("?")[0]}: ${r.status}`);
+    if (r.status !== 200) continue;
+    const found = parseGpc(r.body).filter(g => !g.level || /4|brick/i.test(g.level));
+    if (found.length) return c.json({ results: found, tried });
+  }
+  return c.json({ results: [], tried });
+});
+
+app.post("/codes/requests", async c => {
+  const db = c.env.DB;
+  const b = await c.req.json<{ itemId?: string; request?: EgsRequestInput }>();
+  const [settings, item] = await Promise.all([getSettings(db), getItem(db, String(b.itemId ?? ""))]);
+  if (!item) throw bad("الصنف مش موجود", 404);
+  const r = b.request;
+  if (!r) throw bad("الطلب فاضي");
+  const problems = egsRequestProblems(r, settings.rin);
+  if (problems.length) throw bad(problems.join("، "));
+  const dup = await db.prepare(`SELECT name FROM items WHERE item_type = 'EGS' AND item_code = ? AND id <> ?`).bind(r.itemCode.trim(), item.id).first<{ name: string }>();
+  if (dup) throw bad(`الكود ${r.itemCode} موجود بالفعل على صنف «${dup.name}»`, 409);
+  const body = egsRequestBody(r);
+  const res = await etaPost(c.env, "/api/v1.0/codetypes/requests/codes", body);
+  const err = etaError(res.body);
+  if (res.status >= 300 || err) throw bad(`المصلحة رفضت الطلب: ${err ?? `${res.status} ${res.body.slice(0, 300)}`}`);
+  const state = await codeState(db);
+  state.pending[item.id] = r.itemCode.trim();
+  delete state.rejected[item.id];
+  state.requests = [{ requestId: "", itemCode: r.itemCode.trim(), codeName: r.codeName.trim(), status: "Submitted", requestType: "New",
+    parentItemCode: r.parentCode.trim(), parentName: "", created: new Date().toISOString(), active: true }, ...state.requests.filter(x => x.itemCode !== r.itemCode.trim())];
+  await saveCodeState(db, state).run();
+  return c.json({ ok: true, sent: body, response: res.body.slice(0, 1000) });
 });
 
 // ===================== المشتريات (الفواتير المستلمة) =====================

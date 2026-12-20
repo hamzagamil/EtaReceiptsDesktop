@@ -1,7 +1,8 @@
 import { useEffect, useMemo, useState } from "react";
 import { Defaults } from "../core/model";
 import { show, parseNumber, strip } from "../core/money";
-import type { CatalogItem } from "../core/catalog";
+import { isOwnCode, type CatalogItem } from "../core/catalog";
+import { CodeRequests, EgsRequest } from "./EgsRequest";
 import { api, matches } from "./api";
 
 const UNIT_TYPES = ["EA", "BOX", "KGM", "GRM", "LTR", "PCE"];
@@ -13,7 +14,8 @@ interface Form {
 
 const emptyForm: Form = { id: null, name: "", itemType: "GS1", itemCode: "", internalCode: "", unitType: "EA", price: "", vat14: false, voiceAliases: "" };
 
-export function ItemsPage({ items, sold, remaining, reload }: { items: CatalogItem[]; sold: Record<string, string>; remaining: Record<string, string>; reload: () => Promise<void> }) {
+export function ItemsPage({ items, rin, sold, remaining, reload }: { items: CatalogItem[]; rin: string; sold: Record<string, string>; remaining: Record<string, string>; reload: () => Promise<void> }) {
+  const [requestFor, setRequestFor] = useState<string | null>(null);
   const [q, setQ] = useState("");
   const [f, setF] = useState<Form>(emptyForm);
   const [msg, setMsg] = useState("");
@@ -121,6 +123,14 @@ export function ItemsPage({ items, sold, remaining, reload }: { items: CatalogIt
         </div>
         {msg && <p className="ok">{msg}</p>}
         {err && <p className="warn">{err}</p>}
+        {(() => {
+          const it = f.id ? items.find(i => i.id === f.id) : undefined;
+          if (!it || !rin || isOwnCode(it.itemType, it.itemCode, rin)) return null;
+          return requestFor === it.id
+            ? <EgsRequest key={it.id} item={it} items={items} rin={rin} onClose={() => setRequestFor(null)} onSent={() => void reload()} />
+            : <p className="note">الصنف ده مالوش كود معتمد باسمك. <button onClick={() => setRequestFor(it.id)}>اطلب له كود EGS من المصلحة</button></p>;
+        })()}
+        <CodeRequests onChanged={() => void reload()} />
       </div>
     </div>
   );

@@ -74,7 +74,7 @@ function App() {
       <main>
         {err && <p className="box-warn">{err}</p>}
         {tab === "settings" && <SettingsPage onSaved={() => { void loadSettings(); changed(); }} />}
-        {tab === "items" && <ItemsPage items={items} sold={sold} remaining={remaining} reload={loadItems} />}
+        {tab === "items" && <ItemsPage items={items} rin={rin} sold={sold} remaining={remaining} reload={loadItems} />}
         {tab === "new" && <NewReceiptPage items={items} rin={rin} settingsProblems={problems ?? []} onIssued={changed} onItemsChanged={loadItems} />}
         {tab === "receipts" && <ReceiptsPage version={version} />}
         {tab === "zips" && <ZipsPage version={version} onChanged={changed} />}

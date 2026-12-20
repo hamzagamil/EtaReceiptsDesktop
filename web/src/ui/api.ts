@@ -1,3 +1,4 @@
+import type { CodeRequest, EgsRequestInput, GpcCode } from "../core/codes";
 // نداءات الـAPI. أي رد فيه error بيتحول لـException برسالته.
 import type { AppSettings, CatalogItem } from "../core/catalog";
 import type { ReceiptRecord, TaxRule } from "../core/model";
@@ -18,6 +19,10 @@ export interface ReceivedResponse {
 }
 export interface ReceivedDetail extends ReceivedInvoice {
   lines: (ReceivedInvoice["lines"][number] & { goods: boolean; item: { id: string; name: string; unitPrice: string; taxes: TaxRule[] } | null })[];
+}
+export interface CodeRequestsResponse {
+  requests: CodeRequest[]; pending: Record<string, string>; rejected: Record<string, string>; refreshedAt: string;
+  parents: GpcCode[]; linked: string[]; added: number;
 }
 export interface SettingsResponse { settings: AppSettings; problems: string[]; nextPreviousUuid: string }
 
@@ -46,6 +51,9 @@ export const api = {
   updateItem: (i: CatalogItem) => call<CatalogItem>("PUT", `/items/${encodeURIComponent(i.id)}`, i),
   deleteItem: (id: string) => call<{ ok: true }>("DELETE", `/items/${encodeURIComponent(id)}`),
   fixCodes: () => call<{ merged: { from: string; into: string; code: string }[]; changed: { name: string; code: string; type: string }[]; needCode: { id: string; name: string }[] }>("POST", "/items/fix-codes"),
+  codeRequests: (refresh = false) => call<CodeRequestsResponse>("GET", "/codes/requests" + (refresh ? "?refresh=1" : "")),
+  gpc: (q: string) => call<{ results: GpcCode[]; tried: string[] }>("GET", `/codes/gpc?q=${encodeURIComponent(q)}`),
+  requestCode: (itemId: string, request: EgsRequestInput) => call<{ ok: true; sent: unknown; response: string }>("POST", "/codes/requests", { itemId, request }),
   mergeItem: (id: string, target: string) => call<CatalogItem>("POST", `/items/${encodeURIComponent(id)}/merge-into/${encodeURIComponent(target)}`),
 
   issue: (body: {
