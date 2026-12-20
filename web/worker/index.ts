@@ -7,6 +7,7 @@ import { buildZips } from "../src/core/packager";
 import { parseNumber } from "../src/core/money";
 import { PaymentMethods } from "../src/core/model";
 import { computeStock } from "../src/core/portal";
+import { AccessDenied, requireAccess } from "./access";
 import { act, closePortal, forgetAuth, getAuth, getSession, openPortal, SessionGone } from "./portal";
 import { cancelJob, getJob, startJob, stepJob } from "./sync";
 import { isValidDoc, quantitySign } from "../src/core/portal";
@@ -20,7 +21,16 @@ const app = new Hono<App>().basePath("/api");
 
 const bad = (message: string, status: 400 | 404 | 409 = 400) => new HTTPException(status, { message });
 
-app.use(async (c, next) => { await ensureSchema(c.env.DB); await next(); });
+// كل الـAPI ورا Cloudflare Access (والتحقق قبل أي حاجة تانية، حتى قبل ما نلمس قاعدة البيانات)
+app.use(async (c, next) => {
+  try { await requireAccess(c.req.raw, c.env); }
+  catch (e) {
+    if (e instanceof AccessDenied) return c.json({ error: e.message }, e.status);
+    throw e;
+  }
+  await ensureSchema(c.env.DB);
+  await next();
+});
 
 app.onError((err, c) => {
   if (err instanceof HTTPException) return c.json({ error: err.message }, err.status);

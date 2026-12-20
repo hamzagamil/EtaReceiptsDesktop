@@ -27,6 +27,23 @@ npm run deploy  # محتاج حساب Cloudflare (cf login)
 ```
 الإعدادات في `cloudflare.config.ts`. على ويندوز، السكريبتات بتعدي على `scripts/fixcase.mjs` لأن Vite/Vitest بيقعوا لو الفولدر مفتوح بـ`c:\` صغيرة.
 
+## النشر على Cloudflare
+منشور على https://eta-receipts.hamzagamil.workers.dev ورا Cloudflare Access (إيميل صاحب الحساب بس).
+التطبيق فيه إيصالاتك وصلاحية البوابة، فالـAPI مقفول من غير Access مرتين:
+Access نفسه بيوقف أي طلب قبل ما يوصل للـWorker، والـWorker بيتأكد من توكن Access بنفسه (`worker/access.ts`)،
+ولو ACCESS_TEAM_DOMAIN أو ACCESS_AUD مش موجودين بيرفض كل حاجة.
+
+النشر العادي بعد أي تعديل: `npm run deploy` (الـsecrets بتفضل زي ما هي).
+
+اللي اتعمل أول مرة (للرجوع ليه):
+1. `npx cf login`
+2. `npm run deploy`: قاعدة D1 "eta-receipts" اتعملت لوحدها.
+3. Access application نوع `self_hosted` بـdestination `{ "type": "worker", "worker_id": <id من cf workers get eta-receipts> }`
+   وسياسة allow لإيميل واحد: `cf zero-trust access applications create --body …`
+4. `cf workers secrets update ACCESS_TEAM_DOMAIN --worker eta-receipts --type secret_text --text https://<team>.cloudflareaccess.com`
+   (الـauth_domain من `cf zero-trust organization get`) و`ACCESS_AUD` (الـaud بتاع التطبيق اللي اتعمل).
+   الاتنين مش متعرّفين في cloudflare.config.ts عشان أول deploy ما يطلبهمش قبل ما Access يتعمل.
+
 ## الأماكن
 - `src/core/` المنطق المشترك بين الصفحات والـWorker (من غير أي I/O).
 - `worker/` الـAPI (`index.ts`) والتخزين في D1 (`db.ts`).
