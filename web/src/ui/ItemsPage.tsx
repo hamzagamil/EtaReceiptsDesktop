@@ -162,7 +162,7 @@ export function ItemsPage({ items, rin, sold, remaining, reload }: { items: Cata
             : <p className="note">الصنف ده مالوش كود معتمد باسمك. <button onClick={() => setRequestFor(it.id)}>اطلب له كود EGS من المصلحة</button></p>;
         })()}
         <CodeRequests onChanged={() => void reload()} />
-        <AutoCodes onChanged={() => void reload()} />
+        <AutoCodes items={items} rin={rin} onChanged={() => void reload()} />
       </div>
     </div>
   );

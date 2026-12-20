@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { newItem } from "../src/core/catalog";
-import { approvedGs1, barcodeOf, codeState, codeUsageBody, parseCodeDetails, supplierEgsOf } from "../src/core/autocodes";
-import { applyApprovals, type CodeRequest } from "../src/core/codes";
+import { approvedGs1, barcodeOf, codeState, codeUsageBody, englishNameFor, parseCodeDetails, supplierEgsOf } from "../src/core/autocodes";
+import { applyApprovals, egsRequestProblems, suggestEgsRequest, type CodeRequest } from "../src/core/codes";
 import { checkHeld } from "../src/core/held";
 
 const RIN = "123456789";
@@ -58,5 +58,28 @@ describe("الكود المسموح وطلبات الأكواد", () => {
     expect(codeUsageBody(["6221000000017"]).items[0]).toMatchObject({ codetype: "GS1", itemCode: "6221000000017" });
     expect(parseCodeDetails('{"codeName":"Tymer","codeNameAr":"تايمر","parentItemCode":"10000451","ParentCodeLookupValue":"10000451"}'))
       .toEqual({ parentCode: "10000451", codeName: "Tymer", codeNameAr: "تايمر" });
+  });
+});
+
+describe("طلب EGS الآلي: الاسم الإنجليزي ورقم التسجيل", () => {
+  const RIN2 = "123456789";
+  const anise = newItem({ id: "a", name: "ينسون ايزيس 12فلتر", itemType: "EGS", itemCode: "", supplierCodes: "EGS:EG-513135154-2871" });
+
+  it("اسم إنجليزي حقيقي بس (من غير ولا حرف عربي)", () => {
+    expect(englishNameFor(anise)).toBe("");
+    expect(englishNameFor(anise, "ينسون ISIS")).toBe("");               // اسم كود المورد فيه عربي
+    expect(englishNameFor(anise, "", ["ISIS ANISE 12 FILTER BAGS"])).toBe("ISIS ANISE 12 FILTER BAGS");
+    expect(englishNameFor(anise, "Isis Anise 12 Filters", ["x"])).toBe("Isis Anise 12 Filters");
+    expect(englishNameFor({ name: "ينسون", voiceAliases: "Anise Isis، ينسون ايزيس" })).toBe("Anise Isis");
+    expect(englishNameFor(anise, "12 / 34")).toBe("");                  // أرقام بس مش اسم
+  });
+
+  it("الكود الجديد دايماً برقم تسجيلك، مش برقم المورد", () => {
+    expect(codeState(anise, RIN2, new Set(), {}, {}, [])).toEqual({ state: "request_egs", type: "EGS", code: "EG-513135154-2871" });
+    const r = suggestEgsRequest(anise, RIN2, [], "2026-12-20", "10005845", 2001);
+    expect(r.itemCode).toBe(`EG-${RIN2}-2001`);
+    expect(r.codeName).toBe("");                                         // البائع لازم يكتبه
+    expect(egsRequestProblems({ ...r, codeName: "ينسون" }, RIN2)).toContain("الاسم الإنجليزي فيه حروف عربي");
+    expect(egsRequestProblems({ ...r, itemCode: "EG-513135154-2871", codeName: "Isis Anise" }, RIN2).some(p => p.includes(`EG-${RIN2}-`))).toBe(true);
   });
 });

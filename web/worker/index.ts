@@ -3,7 +3,7 @@ import { Hono } from "hono";
 import { HTTPException } from "hono/http-exception";
 import { combineItems, defaultSettings, fixForeignCodes, isOwnCode, itemProblems, newItem, newItemId, settingsProblems, toLine, type AppSettings, type CatalogItem } from "../src/core/catalog";
 import { checkHeld, heldNote, needsAction, type HeldReceipt, type HeldStatus } from "../src/core/held";
-import { approvedGs1, codeState as itemCodeState, codeUsageBody, parseCodeDetails, type AutoCodeLog, type CodeState as ItemCodeState } from "../src/core/autocodes";
+import { approvedGs1, codeState as itemCodeState, codeUsageBody, englishNameFor, parseCodeDetails, type AutoCodeLog, type CodeState as ItemCodeState } from "../src/core/autocodes";
 import { calculate } from "../src/core/eta";
 import type { ReceiptRecord } from "../src/core/model";
 import { checkChain, importReceipt, issueReceipt, nextPreviousUuid } from "../src/core/book";
@@ -18,7 +18,7 @@ import { apiUrl, EtaAuthFailed, EtaNotConfigured, etaConfigured, etaGet, etaPost
 import { applyApprovals, egsNumber, egsRequestBody, egsRequestProblems, etaError, nextEgsNumber, parseCodeRequests, parseGpc, suggestEgsRequest, usedEgsCodes, usedParents, type CodeRequest, type EgsRequestInput } from "../src/core/codes";
 import { ImportRefused, importItems, importReceived, importReceipts, importState } from "./importer";
 import { cancelJob, getJob, startJob, stepJob } from "./sync";
-import { cairoDate, findItem, isGoods, isValidDoc, mergeCodes, quantitySign, unlinkSupplierCode } from "../src/core/portal";
+import { cairoDate, findItem, isGoods, isValidDoc, lineKey, mergeCodes, quantitySign, unlinkSupplierCode, type ReceivedInvoice } from "../src/core/portal";
 import {
   listReceived, batchAll, ensureSchema, getItem, getReceipt, getSettings, insertReceiptStmt, lastReceiptUuid, listItems, listReceipts, listZips,
   receiptNumberUsed, receiptStats, receiptsInOrder, saveItemStmt, saveSettingsStmt, insertNewItemStmt,
@@ -385,9 +385,13 @@ async function processHeld(env: Env): Promise<{ checked: number; issued: string[
   if ((await autoRequestCodes(env, heldItems)).length) { state = await codeState(db); items = await listItems(db); }
   const stateOf = await codeStates(db, settings, state);
   // من غير الطلب الآلي: الصنف اللي محتاج طلب يبقى محتاجك
+  // صنف الطلب الآلي بتاعه مستني منك اسم: الإيصال بيقف ويقولك (مش «مستني المصلحة»)
+  const logRow = await db.prepare(`SELECT json FROM portal WHERE key = 'code_auto_log'`).first<{ json: string }>();
+  const needInput = new Set((logRow ? (JSON.parse(logRow.json) as AutoCodeLog[]) : []).filter(l => l.result === "needs_input" && Date.parse(l.at) > Date.now() - 24 * 3600 * 1000).map(l => l.itemId));
   const stateFor = (it: CatalogItem): ItemCodeState => {
     const x = stateOf(it);
-    return !settings.autoRequestCodes && (x.state === "request_gs1" || x.state === "request_egs") ? { ...x, state: "none" } : x;
+    if ((x.state === "request_gs1" || x.state === "request_egs") && (!settings.autoRequestCodes || needInput.has(it.id))) return { ...x, state: "none" };
+    return x;
   };
   const out = { checked: waiting.length, issued: [] as string[], needAction: 0, sent: 0 };
   const issuedUuids: string[] = [];
@@ -892,7 +896,9 @@ async function autoRequestCodes(env: Env, items: CatalogItem[], max = 20): Promi
   const row = await db.prepare(`SELECT json FROM portal WHERE key = 'code_auto_log'`).first<{ json: string }>();
   const past = row ? (JSON.parse(row.json) as AutoCodeLog[]) : [];
   const dayAgo = Date.now() - 24 * 3600 * 1000;
-  const failedRecently = new Set(past.filter(l => l.result === "failed" && Date.parse(l.at) > dayAgo).map(l => l.itemId));
+  // صنف فشل أو مستني منك اسم: ما نعيدش عليه قبل 24 ساعة (والطلب اليدوي من صفحة الأصناف شغال في أي وقت)
+  const failedRecently = new Set(past.filter(l => (l.result === "failed" || l.result === "needs_input") && Date.parse(l.at) > dayAgo).map(l => l.itemId));
+  let received: ReceivedInvoice[] | undefined;
   const stateOf = await codeStates(db, settings);
   const logs: AutoCodeLog[] = [];
   const at = () => new Date().toISOString();
@@ -926,19 +932,30 @@ async function autoRequestCodes(env: Env, items: CatalogItem[], max = 20): Promi
         } else logs.push({ at: at(), itemId: it.id, name: it.name, type: "GS1", code: st.code, result: "failed", note: err ?? `${res.status} ${res.body.slice(0, 200)}` });
       } catch (e) { logs.push({ at: at(), itemId: it.id, name: it.name, type: "GS1", code: st.code, result: "failed", note: (e as Error).message }); }
     } else if (st.state === "request_egs") {
+      // الكود الجديد دايماً EG-رقم تسجيلك-رقم جديد؛ كود المورد بس عشان الأسماء
+      const from = `زي كود المورد ${st.code}`;
       try {
-        // أسماء كود المورد (لو اسم الصنف عربي بس أو إنجليزي بس)، والـGPC من الإعدادات (الأدوية: 10005845)، وإلا GPC كود المورد
         const det = await etaGet(env, `/api/v1.0/codetypes/EGS/codes/${encodeURIComponent(st.code)}`);
         const d = det.status === 200 ? parseCodeDetails(det.body) : { parentCode: "", codeName: "", codeNameAr: "" };
+        // GPC من الإعدادات (الأدوية: 10005845)، وإلا GPC كود المورد
         if (/^\d{8}$/.test(settings.defaultGpc.trim())) d.parentCode = settings.defaultGpc.trim();
-        if (!/^\d{8}$/.test(d.parentCode)) throw new Error(`مفيش كود GPC: حط كود GPC في الإعدادات، أو اطلب الكود بنفسك من صفحة الأصناف`);
+        if (!/^\d{8}$/.test(d.parentCode)) throw new Error(`مفيش كود GPC: حط كود GPC في الإعدادات، أو اطلب الكود بنفسك من صفحة الأصناف (${from})`);
+        received ??= await listReceived(db);
+        const descs = received.flatMap(inv => inv.lines.filter(l => lineKey(l) === `EGS:${st.code}`).map(l => l.description));
+        const english = englishNameFor(it, d.codeName, descs);
+        const arabic = [it.name, ...it.voiceAliases.split(/[,،]/), d.codeNameAr].map(x => x.trim()).find(x => /[\u0600-\u06FF]/.test(x)) ?? "";
+        if (!english || !arabic) {
+          logs.push({ at: at(), itemId: it.id, name: it.name, type: "EGS", code: "", result: "needs_input",
+            note: `${!english ? "محتاج اسم إنجليزي" : "محتاج اسم عربي"} للصنف: دوس «اكتب الاسم وابعت» (${from})` });
+          continue;
+        }
         const state = await codeState(db);
         const n = await egsNext(db, settings.rin, state);
         const base = suggestEgsRequest(it, settings.rin, [], new Date().toISOString().slice(0, 10), d.parentCode, n);
-        const input = { ...base, codeName: base.codeName || d.codeName, codeNameAr: base.codeNameAr || d.codeNameAr };
+        const input = { ...base, codeName: english, codeNameAr: arabic };
         await sendEgsRequest(env, settings, it, input);
-        logs.push({ at: at(), itemId: it.id, name: it.name, type: "EGS", code: input.itemCode, result: "sent", note: `كود EGS جديد زي كود المورد ${st.code}` });
-      } catch (e) { logs.push({ at: at(), itemId: it.id, name: it.name, type: "EGS", code: st.code, result: "failed", note: (e as Error).message }); }
+        logs.push({ at: at(), itemId: it.id, name: it.name, type: "EGS", code: input.itemCode, result: "sent", note: `كود EGS جديد ${from}` });
+      } catch (e) { logs.push({ at: at(), itemId: it.id, name: it.name, type: "EGS", code: "", result: "failed", note: `${(e as Error).message} (${from})` }); }
     }
   }
   await autoLog(db, logs);

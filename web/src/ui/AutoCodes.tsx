@@ -1,11 +1,16 @@
 // ملخص طلبات الأكواد اللي اتعملت لوحدها في اليوم (استخدام GS1 أو EGS جديد).
 import { useEffect, useState } from "react";
 import type { AutoCodeLog } from "../core/autocodes";
+import type { CatalogItem } from "../core/catalog";
 import { api, localTime } from "./api";
+import { EgsRequest } from "./EgsRequest";
 
-const RESULT: Record<AutoCodeLog["result"], [string, string]> = { sent: ["ok", "اتبعت"], already: ["note", "موجود قبل كده"], failed: ["warn", "ما اتبعتش"] };
+const RESULT: Record<AutoCodeLog["result"], [string, string]> = {
+  sent: ["ok", "اتبعت"], already: ["note", "موجود قبل كده"], failed: ["warn", "ما اتبعتش"], needs_input: ["warn", "محتاجك"],
+};
 
-export function AutoCodes({ onChanged }: { onChanged: () => void }) {
+export function AutoCodes({ items, rin, onChanged }: { items: CatalogItem[]; rin: string; onChanged: () => void }) {
+  const [editing, setEditing] = useState<string | null>(null);
   const today = new Intl.DateTimeFormat("en-CA", { timeZone: "Africa/Cairo" }).format(new Date());
   const [day, setDay] = useState(today);
   const [rows, setRows] = useState<AutoCodeLog[]>([]);
@@ -35,11 +40,15 @@ export function AutoCodes({ onChanged }: { onChanged: () => void }) {
         <button onClick={now} disabled={busy}>اطلب دلوقتي</button>
       </div>
       <p className="note">
-        {rows.length === 0 ? "مفيش طلبات في اليوم ده." : `${sent.length} طلب اتبعت (${sent.filter(r => r.type === "GS1").length} استخدام باركود GS1، و${sent.filter(r => r.type === "EGS").length} كود EGS جديد)${rows.length > sent.length ? `، و${rows.length - sent.length} ما اتبعتوش أو كانوا موجودين` : ""}.`}
+        {rows.length === 0 ? "مفيش طلبات في اليوم ده." : `${sent.length} طلب اتبعت (${sent.filter(r => r.type === "GS1").length} استخدام باركود GS1، و${sent.filter(r => r.type === "EGS").length} كود EGS جديد)${rows.length > sent.length ? `، و${rows.length - sent.length} ما اتبعتوش أو محتاجينك أو كانوا موجودين` : ""}.`}
         {" "}بتتعمل لوحدها كل 10 دقايق للأصناف اللي في فواتير الشراء من يوم بداية المخزون والإيصالات المستنية.
       </p>
       {msg && <p className="ok">{msg}</p>}
       {err && <p className="warn">{err}</p>}
+      {editing && (() => {
+        const it = items.find(x => x.id === editing);
+        return it ? <EgsRequest key={it.id} item={it} items={items} rin={rin} onClose={() => setEditing(null)} onSent={() => { setEditing(null); onChanged(); }} /> : null;
+      })()}
       {rows.length > 0 && (
         <table>
           <thead><tr><th>الوقت</th><th>الصنف</th><th>الكود</th><th>النتيجة</th></tr></thead>
@@ -50,8 +59,12 @@ export function AutoCodes({ onChanged }: { onChanged: () => void }) {
                 <tr key={i}>
                   <td className="ltr note">{localTime(r.at)}</td>
                   <td>{r.name}</td>
-                  <td className="ltr">{r.type} {r.code}</td>
-                  <td><span className={cls}>{label}</span><div className="note">{r.note}</div></td>
+                  <td className="ltr">{r.type} {r.code || "—"}</td>
+                  <td>
+                    <span className={cls}>{label}</span><div className="note">{r.note}</div>
+                    {(r.result === "needs_input" || r.result === "failed") && r.type === "EGS" && items.some(x => x.id === r.itemId) &&
+                      <button onClick={() => setEditing(r.itemId)}>اكتب الاسم وابعت</button>}
+                  </td>
                 </tr>
               );
             })}

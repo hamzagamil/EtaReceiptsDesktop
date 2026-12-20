@@ -86,5 +86,24 @@ export function parseCodeDetails(json: string): { parentCode: string; codeName: 
   return { parentCode: pick("parentItemCode", "ParentCodeLookupValue"), codeName: pick("codeName"), codeNameAr: pick("codeNameAr") };
 }
 
-/** سطر في ملخص الطلبات اللي اتعملت لوحدها. */
-export interface AutoCodeLog { at: string; itemId: string; name: string; type: "GS1" | "EGS"; code: string; result: "sent" | "already" | "failed"; note: string }
+/**
+ * الاسم الإنجليزي لطلب كود EGS: لازم من غير ولا حرف عربي (المصلحة بترفضه).
+ * بالترتيب: اسم الصنف أو أسماؤه التانية، اسم كود المورد عند المصلحة، وصف السطر في فاتورة المورد.
+ * "" لو مفيش اسم إنجليزي حقيقي: الطلب ما بيتبعتش لوحده، والبائع بيكتب الاسم.
+ */
+export function englishNameFor(item: Pick<CatalogItem, "name" | "voiceAliases">, supplierCodeName = "", supplierDescriptions: readonly string[] = []): string {
+  const latin = (s: string) => {
+    const t = s.trim();
+    return t && !/[\u0600-\u06FF]/.test(t) && /[A-Za-z]/.test(t) ? t : "";
+  };
+  const names = [item.name, ...item.voiceAliases.split(/[,،]/), supplierCodeName, ...supplierDescriptions];
+  for (const n of names) { const x = latin(n); if (x) return x.slice(0, 200); }
+  return "";
+}
+
+/** سطر في ملخص الطلبات اللي اتعملت لوحدها. code = الكود اللي اتطلب (بتاعك)، أو فاضي لو الطلب ما اتعملش. */
+export interface AutoCodeLog {
+  at: string; itemId: string; name: string; type: "GS1" | "EGS"; code: string;
+  /** needs_input: محتاج منك حاجة (زي الاسم الإنجليزي) قبل ما الطلب يتبعت. */
+  result: "sent" | "already" | "failed" | "needs_input"; note: string;
+}
