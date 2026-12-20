@@ -64,3 +64,7 @@ td.num, th.num { text-align: left; direction: ltr; white-space: nowrap; }
 .pick div.on { background: #e8f1fb; }
 .total { font-size: 1.2rem; font-weight: 600; }
 pre.json { direction: ltr; text-align: left; white-space: pre-wrap; word-break: break-all; font-size: 12px; background: #fafbfc; padding: .6rem; border-radius: 6px; max-height: 60vh; overflow: auto; margin: 0; }
+
+/* عناصر الـgrid ما تتمددش بسبب محتوى طويل (زي عنوان صفحة الدخول) */
+.split > * { min-width: 0; }
+.url { overflow-wrap: anywhere; word-break: break-all; }

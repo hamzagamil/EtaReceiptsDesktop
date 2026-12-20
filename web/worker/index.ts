@@ -7,8 +7,11 @@ import { buildZips } from "../src/core/packager";
 import { parseNumber } from "../src/core/money";
 import { PaymentMethods } from "../src/core/model";
 import { computeStock } from "../src/core/portal";
+import { act, closePortal, forgetAuth, getAuth, getSession, openPortal, SessionGone } from "./portal";
+import { cancelJob, getJob, startJob, stepJob } from "./sync";
+import { isValidDoc, quantitySign } from "../src/core/portal";
 import {
-  batchAll, ensureSchema, getItem, getReceipt, getSettings, insertReceiptStmt, lastReceiptUuid, listItems, listReceipts, listZips,
+  listReceived, batchAll, ensureSchema, getItem, getReceipt, getSettings, insertReceiptStmt, lastReceiptUuid, listItems, listReceipts, listZips,
   receiptNumberUsed, receiptStats, receiptsInOrder, saveItemStmt, saveSettingsStmt,
 } from "./db";
 
@@ -21,6 +24,7 @@ app.use(async (c, next) => { await ensureSchema(c.env.DB); await next(); });
 
 app.onError((err, c) => {
   if (err instanceof HTTPException) return c.json({ error: err.message }, err.status);
+  if (err instanceof SessionGone) return c.json({ error: err.message, sessionGone: true }, 409);
   console.error(err);
   return c.json({ error: err instanceof Error ? err.message : String(err) }, 500);
 });
@@ -90,11 +94,11 @@ app.post("/settings/import", async c => {
 
 app.get("/items", async c => {
   const db = c.env.DB;
-  const [items, receipts] = await Promise.all([listItems(db), receiptsInOrder(db)]);
-  // الرصيد هيكمل لما الفواتير المستلمة تتنقل للويب؛ دلوقتي المباع بس
-  const stock = computeStock(items, [], receipts);
+  const [items, receipts, received] = await Promise.all([listItems(db), receiptsInOrder(db), listReceived(db)]);
+  const stock = computeStock(items, received, receipts);
   const sold = Object.fromEntries(stock.filter(s => s.item).map(s => [s.item!.id, s.sold.toFixed()]));
-  return c.json({ items, sold });
+  const remaining = Object.fromEntries(stock.filter(s => s.item && !s.received.isZero()).map(s => [s.item!.id, s.remaining.toFixed()]));
+  return c.json({ items, sold, remaining });
 });
 
 function cleanItem(body: unknown, id: string): CatalogItem {
@@ -256,5 +260,51 @@ app.post("/zips/:name/return", async c => {
   const r = await c.env.DB.prepare(`UPDATE receipts SET exported_zip = '', exported_at = '' WHERE exported_zip = ?`).bind(c.req.param("name")).run();
   return c.json({ returned: r.meta.changes });
 });
+
+// ===================== البوابة =====================
+
+/** حالة البوابة: فيه متصفح مفتوح؟ فيه صلاحية متسجلة ومن إمتى؟ */
+app.get("/portal/status", async c => {
+  const [session, auth, job] = await Promise.all([getSession(c.env.DB), getAuth(c.env.DB), getJob(c.env.DB)]);
+  return c.json({ session: session ? { startedAt: session.startedAt } : null, auth: auth ? { capturedAt: auth.capturedAt, apiBase: auth.apiBase } : null, job });
+});
+
+app.post("/portal/open", async c => c.json(await openPortal(c.env, (await getSettings(c.env.DB)).portalUrl)));
+
+/** الخانات اللي اتملت (ref → قيمة) والزرار اللي اتداس، أو عنوان يروحله. */
+app.post("/portal/act", async c => {
+  const b = await c.req.json<{ fields?: Record<string, string>; action?: string | null; goto?: string | null }>();
+  return c.json(await act(c.env, { fields: b.fields ?? {}, action: b.action ?? null, goto: b.goto ?? null }));
+});
+
+app.post("/portal/close", async c => { await closePortal(c.env); return c.json({ ok: true }); });
+app.post("/portal/forget", async c => { await forgetAuth(c.env); return c.json({ ok: true }); });
+
+// ===================== المشتريات (الفواتير المستلمة) =====================
+
+app.get("/received", async c => {
+  const db = c.env.DB;
+  const [received, items, receipts] = await Promise.all([listReceived(db), listItems(db), receiptsInOrder(db)]);
+  const stock = computeStock(items, received, receipts).map(s => ({
+    itemId: s.item?.id ?? null, key: s.key, name: s.name, received: s.received.toFixed(), sold: s.sold.toFixed(), remaining: s.remaining.toFixed(),
+    problems: s.item ? itemProblems(s.item, "").length > 0 : false,
+  }));
+  const invoices = received.map(i => ({
+    uuid: i.uuid, internalId: i.internalId, issuerName: i.issuerName || i.issuerId, dateTimeIssued: i.dateTimeIssued, total: i.total,
+    status: i.status, kind: quantitySign(i), lines: i.hasLines ? i.lines.length : null, valid: isValidDoc(i),
+  }));
+  return c.json({ invoices, stock, lastSync: (await getSettings(db)).lastReceivedSyncUtc });
+});
+
+app.post("/received/sync", async c => {
+  const b = await c.req.json<{ from?: string }>();
+  try { return c.json(await startJob(c.env, String(b.from ?? ""))); }
+  catch (e) { throw bad((e as Error).message); }
+});
+app.post("/received/sync/step", async c => {
+  try { return c.json(await stepJob(c.env)); }
+  catch (e) { throw bad((e as Error).message); }
+});
+app.post("/received/sync/cancel", async c => c.json(await cancelJob(c.env.DB)));
 
 export default app;

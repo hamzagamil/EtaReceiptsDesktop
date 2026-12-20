@@ -11,6 +11,8 @@ export default defineConfig({
 		env: {
 			// الإعدادات والأصناف والإيصالات. الجداول بتتعمل لوحدها أول مرة (worker/db.ts).
 			DB: bindings.d1({ name: "eta-receipts" }),
+			// متصفح Browser Run للبوابة (الدخول وجلب الفواتير المستلمة)
+			BROWSER: bindings.browser(),
 		},
 	},
 });

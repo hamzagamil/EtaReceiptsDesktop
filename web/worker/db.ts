@@ -1,8 +1,9 @@
 // التخزين في D1. الجداول بتتعمل لوحدها أول مرة، ورقم نسخة الـschema في جدول meta.
 import { defaultSettings, type AppSettings, type CatalogItem } from "../src/core/catalog";
 import type { ReceiptRecord } from "../src/core/model";
+import type { ReceivedInvoice } from "../src/core/portal";
 
-const SCHEMA_VERSION = 1;
+const SCHEMA_VERSION = 2;
 
 const SCHEMA: string[] = [
   `CREATE TABLE IF NOT EXISTS meta (key TEXT PRIMARY KEY, value TEXT NOT NULL)`,
@@ -29,6 +30,17 @@ const SCHEMA: string[] = [
      exported_zip TEXT NOT NULL DEFAULT '',
      exported_at TEXT NOT NULL DEFAULT '')`,
   `CREATE INDEX IF NOT EXISTS receipts_zip ON receipts (exported_zip)`,
+  // v2: البوابة (جلسة المتصفح والصلاحية)، والفواتير المستلمة، وشغلانة الجلب
+  `CREATE TABLE IF NOT EXISTS portal (key TEXT PRIMARY KEY, json TEXT NOT NULL)`,
+  `CREATE TABLE IF NOT EXISTS received (
+     uuid TEXT PRIMARY KEY,
+     status TEXT NOT NULL,
+     issued TEXT NOT NULL,
+     has_lines INTEGER NOT NULL DEFAULT 0,
+     json TEXT NOT NULL,
+     updated_at TEXT NOT NULL)`,
+  `CREATE INDEX IF NOT EXISTS received_pending ON received (has_lines, status)`,
+  `CREATE TABLE IF NOT EXISTS sync (key TEXT PRIMARY KEY, json TEXT NOT NULL)`,
 ];
 
 let ready: Promise<void> | null = null;
@@ -142,4 +154,41 @@ export async function listZips(db: D1Database): Promise<{ name: string; receipts
   const { results } = await db.prepare(`SELECT exported_zip AS name, COUNT(*) AS receipts, MAX(exported_at) AS exportedAt
     FROM receipts WHERE exported_zip <> '' GROUP BY exported_zip ORDER BY MAX(exported_at) DESC, exported_zip DESC`).all<{ name: string; receipts: number; exportedAt: string }>();
   return results;
+}
+
+// ---------- الفواتير المستلمة ----------
+
+
+export async function listReceived(db: D1Database): Promise<ReceivedInvoice[]> {
+  const { results } = await db.prepare(`SELECT json FROM received ORDER BY issued DESC`).all<{ json: string }>();
+  return results.map(r => JSON.parse(r.json) as ReceivedInvoice);
+}
+
+export function saveReceivedStmt(db: D1Database, i: ReceivedInvoice): D1PreparedStatement {
+  return db.prepare(`INSERT INTO received (uuid, status, issued, has_lines, json, updated_at) VALUES (?, ?, ?, ?, ?, ?)
+    ON CONFLICT(uuid) DO UPDATE SET status = excluded.status, issued = excluded.issued, has_lines = excluded.has_lines,
+      json = excluded.json, updated_at = excluded.updated_at`)
+    .bind(i.uuid, i.status, i.dateTimeIssued, i.hasLines ? 1 : 0, JSON.stringify(i), new Date().toISOString());
+}
+
+/** فواتير Valid لسه سطورها ما اتجابتش. */
+export async function receivedNeedingLines(db: D1Database, limit: number): Promise<ReceivedInvoice[]> {
+  const { results } = await db.prepare(`SELECT json FROM received WHERE has_lines = 0 AND lower(status) = 'valid' ORDER BY issued LIMIT ?`)
+    .bind(limit).all<{ json: string }>();
+  return results.map(r => JSON.parse(r.json) as ReceivedInvoice);
+}
+
+export async function countReceivedNeedingLines(db: D1Database): Promise<number> {
+  const r = await db.prepare(`SELECT COUNT(*) AS n FROM received WHERE has_lines = 0 AND lower(status) = 'valid'`).first<{ n: number }>();
+  return r?.n ?? 0;
+}
+
+export async function getReceivedByIds(db: D1Database, uuids: string[]): Promise<Map<string, ReceivedInvoice>> {
+  const map = new Map<string, ReceivedInvoice>();
+  for (let i = 0; i < uuids.length; i += 50) {
+    const part = uuids.slice(i, i + 50);
+    const { results } = await db.prepare(`SELECT json FROM received WHERE uuid IN (${part.map(() => "?").join(",")})`).bind(...part).all<{ json: string }>();
+    for (const r of results) { const v = JSON.parse(r.json) as ReceivedInvoice; map.set(v.uuid, v); }
+  }
+  return map;
 }

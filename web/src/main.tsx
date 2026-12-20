@@ -7,12 +7,14 @@ import { ItemsPage } from "./ui/ItemsPage";
 import { NewReceiptPage } from "./ui/NewReceiptPage";
 import { ReceiptsPage } from "./ui/ReceiptsPage";
 import { ZipsPage } from "./ui/ZipsPage";
+import { PurchasesPage } from "./ui/PurchasesPage";
 import "./ui/styles.css";
 
 const TABS = [
   ["new", "إيصال جديد"],
   ["receipts", "الإيصالات"],
   ["zips", "ZIP والرفع"],
+  ["purchases", "المشتريات والمخزون"],
   ["items", "الأصناف"],
   ["settings", "الإعدادات"],
 ] as const;
@@ -27,12 +29,13 @@ function App() {
   const [tab, setTab] = useState<Tab>(tabFromHash() ?? "new");
   const [items, setItems] = useState<CatalogItem[]>([]);
   const [sold, setSold] = useState<Record<string, string>>({});
+  const [remaining, setRemaining] = useState<Record<string, string>>({});
   const [problems, setProblems] = useState<string[] | null>(null);
   const [version, setVersion] = useState(0);
   const [err, setErr] = useState("");
 
   const loadItems = useCallback(async () => {
-    try { const r = await api.items(); setItems(r.items); setSold(r.sold); } catch (e) { setErr((e as Error).message); }
+    try { const r = await api.items(); setItems(r.items); setSold(r.sold); setRemaining(r.remaining); } catch (e) { setErr((e as Error).message); }
   }, []);
   const loadSettings = useCallback(async () => {
     try {
@@ -67,10 +70,11 @@ function App() {
       <main>
         {err && <p className="box-warn">{err}</p>}
         {tab === "settings" && <SettingsPage onSaved={() => { void loadSettings(); changed(); }} />}
-        {tab === "items" && <ItemsPage items={items} sold={sold} reload={loadItems} />}
+        {tab === "items" && <ItemsPage items={items} sold={sold} remaining={remaining} reload={loadItems} />}
         {tab === "new" && <NewReceiptPage items={items} settingsProblems={problems ?? []} onIssued={changed} />}
         {tab === "receipts" && <ReceiptsPage version={version} />}
         {tab === "zips" && <ZipsPage version={version} onChanged={changed} />}
+        {tab === "purchases" && <PurchasesPage onItemsChanged={changed} />}
       </main>
     </>
   );

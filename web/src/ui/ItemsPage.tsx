@@ -13,7 +13,7 @@ interface Form {
 
 const emptyForm: Form = { id: null, name: "", itemType: "GS1", itemCode: "", internalCode: "", unitType: "EA", price: "", vat14: false, voiceAliases: "" };
 
-export function ItemsPage({ items, sold, reload }: { items: CatalogItem[]; sold: Record<string, string>; reload: () => Promise<void> }) {
+export function ItemsPage({ items, sold, remaining, reload }: { items: CatalogItem[]; sold: Record<string, string>; remaining: Record<string, string>; reload: () => Promise<void> }) {
   const [q, setQ] = useState("");
   const [f, setF] = useState<Form>(emptyForm);
   const [msg, setMsg] = useState("");
@@ -64,7 +64,7 @@ export function ItemsPage({ items, sold, reload }: { items: CatalogItem[]; sold:
         <p className="note">{items.length} صنف، منهم {noPrice} من غير سعر.{q.trim() ? ` ${found.length} نتيجة.` : ""}{found.length > 300 ? " ظاهر أول 300." : ""}</p>
         <div className="list">
           <table>
-            <thead><tr><th>الصنف</th><th>الكود</th><th className="num">السعر</th><th>الضريبة</th><th className="num">المباع</th></tr></thead>
+            <thead><tr><th>الصنف</th><th>الكود</th><th className="num">السعر</th><th>الضريبة</th><th className="num">المباع</th><th className="num">الرصيد</th></tr></thead>
             <tbody>
               {found.slice(0, 300).map(i => (
                 <tr key={i.id} className={"click" + (i.id === f.id ? " sel" : "")} onClick={() => pick(i)}>
@@ -73,6 +73,7 @@ export function ItemsPage({ items, sold, reload }: { items: CatalogItem[]; sold:
                   <td className="num">{parseNumber(i.unitPrice)?.gt(0) ? show(i.unitPrice) : <span className="warn">من غير سعر</span>}</td>
                   <td className="note">{i.taxes.length ? i.taxes.map(t => `${t.taxType} ${strip(t.rate)}٪`).join(" + ") : "بدون"}</td>
                   <td className="num">{sold[i.id] ?? ""}</td>
+                  <td className="num"><b className={Number(remaining[i.id]) < 0 ? "warn" : ""}>{remaining[i.id] ?? ""}</b></td>
                 </tr>
               ))}
             </tbody>
