@@ -1,6 +1,6 @@
 // مطابقة فاتورة الورق مع الفاتورة الإلكترونية وقراية سعر الجمهور. السطور هنا بنفس شكل ناتج Tesseract (كلمات بأماكنها).
 import { describe, expect, it } from "vitest";
-import { latinDigits, matchLines, numbersIn, rankInvoices, sellingPriceFromPublic, wordsToRows, mergeWords, type OcrLine } from "../src/core/invoiceMatch";
+import { latinDigits, matchLines, numbersIn, percentsIn, rankInvoices, sellingPriceFromPublic, wordsToRows, mergeWords, type OcrLine } from "../src/core/invoiceMatch";
 import type { ReceivedInvoice, ReceivedLine } from "../src/core/portal";
 
 /** سطر OCR من كلمات؛ كل كلمة عرضها 60 والمسافة بينهم 10 (x بيزيد من الشمال لليمين). */
@@ -105,5 +105,30 @@ describe("mergeWords", () => {
     const w = (text: string, x: number) => ({ text, x0: x, x1: x + 50, y0: 0, y1: 20 });
     const merged = mergeWords([w("بنادول", 400), w("38.40", 100)], [w("38.40", 102), w("48.00", 250), w("x", 600)]);
     expect(merged.map(m => m.text)).toEqual(["بنادول", "38.40", "48.00"]);
+  });
+});
+
+describe("discount check", () => {
+  const line = L({ description: "كريم واقي شمس 50 مل", internalCode: "2215", quantity: "3", unitCostEgp: "111.15", total: "333.45" });
+  it("confirms the public price with the printed discount", () => {
+    const [m] = matchLines([row("2215", "كريم", "3", "148.20", "25%", "111.15", "333.45")], [line]);
+    expect(m.publicPrice).toBe("148.2");
+    expect(m.confidence).toBe("high");
+    expect(m.evidence).toContain("الخصم");
+  });
+  it("replaces a misread price with the one the discount gives, and asks for review", () => {
+    const [m] = matchLines([row("2215", "كريم", "3", "140", "25%", "111.15", "333.45")], [line]);
+    expect(m.publicPrice).toBe("148.2");
+    expect(m.alternatives).toContain("140");
+    expect(m.confidence).toBe("low");
+    expect(m.evidence).toContain("محسوب من الخصم");
+  });
+  it("leaves rows without a discount as they were", () => {
+    const [m] = matchLines([row("2215", "كريم", "3", "148.20", "111.15", "333.45")], [line]);
+    expect(m.publicPrice).toBe("148.2");
+    expect(m.evidence).not.toContain("الخصم");
+  });
+  it("reads percentages in both orders and Arabic digits", () => {
+    expect(percentsIn(row("20%", "%25", "٢٢٪", "14", "120%")).map(String)).toEqual(["20", "25", "22"]);
   });
 });

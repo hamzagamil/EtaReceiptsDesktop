@@ -4,7 +4,7 @@ import { matchLines, rankInvoices, sellingPriceFromPublic, type LineMatch, type 
 import { D, parseNumber, show } from "../core/money";
 import type { ReceivedInvoice, ReceivedLine } from "../core/portal";
 import { api, type ReceivedDetail } from "./api";
-import { readInvoiceImage } from "./ocr";
+import { readInvoiceImages } from "./ocr";
 
 const CONF: Record<string, [string, string]> = {
   high: ["ok", "متأكد"], medium: ["note", "راجعه"], low: ["warn", "مش متأكد"], none: ["warn", "ما اتلاقاش في الصورة"],
@@ -20,7 +20,7 @@ interface Row {
 
 export function PricesPage({ onItemsChanged }: { onItemsChanged: () => void }) {
   const [invoices, setInvoices] = useState<ReceivedInvoice[]>([]);
-  const [image, setImage] = useState<string | null>(null);
+  const [images, setImages] = useState<string[]>([]);
   const [ocr, setOcr] = useState<{ text: string; lines: OcrLine[]; confidence: number } | null>(null);
   const [progress, setProgress] = useState("");
   const [invoiceId, setInvoiceId] = useState("");
@@ -40,13 +40,17 @@ export function PricesPage({ onItemsChanged }: { onItemsChanged: () => void }) {
     })))).catch(e => setErr((e as Error).message));
   }, []);
 
-  const pick = async (file: File | undefined) => {
-    if (!file) return;
+  // روابط الصور القديمة بتتشال من الذاكرة لما صور جديدة تيجي
+  useEffect(() => () => images.forEach(u => URL.revokeObjectURL(u)), [images]);
+
+  const pick = async (list: FileList | null) => {
+    const files = [...(list ?? [])];
+    if (files.length === 0) return;
     setErr(""); setMsg(""); setDetail(null); setRows([]); setOcr(null); setWhy(""); setInvoiceId("");
-    setImage(URL.createObjectURL(file));
+    setImages(files.map(f => URL.createObjectURL(f)));
     setBusy(true);
     try {
-      const r = await readInvoiceImage(file, setProgress);
+      const r = await readInvoiceImages(files, setProgress);
       setOcr(r);
       const ranked = rankInvoices(r.text, invoices);
       const top = ranked[0];
@@ -102,12 +106,12 @@ export function PricesPage({ onItemsChanged }: { onItemsChanged: () => void }) {
       <div className="card">
         <h2 style={{ marginTop: 0 }}>أسعار البيع من صورة الفاتورة</h2>
         <p className="note">
-          صوّر فاتورة المورد الورق. التطبيق بيقراها على جهازك (من غير ما الصورة تخرج منه)، ويلاقي الفاتورة الإلكترونية بتاعتها،
+          صوّر فاتورة المورد الورق (لو أكتر من صفحة اختار كل الصور مرة واحدة بالترتيب). التطبيق بيقراها على جهازك (من غير ما الصورة تخرج منه)، ويلاقي الفاتورة الإلكترونية بتاعتها،
           ويطابق كل صنف بسعر الشراء والكود والاسم، ويقرا سعر الجمهور. سعر البيع اللي بيتحفظ = سعر الجمهور، ولو على الصنف ضريبة 14٪ بيتحفظ قبل الضريبة.
           ما بيتغيرش أي سعر غير لما تراجع وتدوس «حدّث الأسعار».
         </p>
         <div className="row">
-          <input type="file" accept="image/*" capture="environment" onChange={e => void pick(e.target.files?.[0])} disabled={busy} />
+          <input type="file" accept="image/*" multiple onChange={e => { void pick(e.target.files); e.target.value = ""; }} disabled={busy} />
           {progress && <span className="note">{progress}</span>}
         </div>
         {ocr && (
@@ -172,7 +176,7 @@ export function PricesPage({ onItemsChanged }: { onItemsChanged: () => void }) {
             </div>
           </div>
           <div className="card">
-            {image && <img src={image} alt="الفاتورة" style={{ width: "100%", borderRadius: 6, border: "1px solid var(--line)" }} />}
+            {images.map((src, i) => <img key={src} src={src} alt={`الفاتورة ${i + 1}`} style={{ width: "100%", borderRadius: 6, border: "1px solid var(--line)", marginBottom: ".4rem" }} />)}
             {ocr && <details style={{ marginTop: ".5rem" }}><summary className="note">النص اللي اتقرا</summary><pre className="json" dir="auto">{ocr.text}</pre></details>}
           </div>
         </div>

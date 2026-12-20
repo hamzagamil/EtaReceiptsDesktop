@@ -15,6 +15,20 @@ export function latinDigits(s: string): string {
 export interface NumToken { value: Decimal; x: number; raw: string }
 
 /** الأرقام اللي في السطر، كل رقم بمكانه الأفقي (نص الكلمة). 1,234.50 و 38.40 و 12 كلهم أرقام؛ 14% لأ. */
+/** نسب الخصم اللي في السطر (20% أو %20)، من 1 لـ 90. */
+export function percentsIn(line: OcrLine): Decimal[] {
+  const out: Decimal[] = [];
+  for (const w of line.words) {
+    const t = latinDigits(w.text).replace(/٪/g, "%");
+    const m = t.match(/(?:^|[^\d.])(\d{1,2}(?:\.\d+)?)\s*%|%\s*(\d{1,2}(?:\.\d+)?)(?![\d.])/);
+    const v = m?.[1] ?? m?.[2];
+    if (!v) continue;
+    const d = D(v);
+    if (d.gte(1) && d.lte(90)) out.push(d);
+  }
+  return out;
+}
+
 export function numbersIn(line: OcrLine): NumToken[] {
   const out: NumToken[] = [];
   for (const w of line.words) {
@@ -75,7 +89,7 @@ function nameScore(name: string, text: string): number {
   return n / a.size;
 }
 
-const near = (a: Decimal, b: Decimal.Value, tol = 0.011) => a.minus(b).abs().lte(tol);
+const near = (a: Decimal, b: Decimal.Value, tol: Decimal.Value = 0.011) => a.minus(b).abs().lte(tol);
 
 // ===================== الفاتورة نفسها =====================
 
@@ -186,13 +200,33 @@ export function matchLines(ocr: readonly OcrLine[], lines: readonly ReceivedLine
     else if (pc.length > 1) chosen = columnX === null ? pc[0] : [...pc].sort((a, b) => Math.abs(a.x - columnX) - Math.abs(b.x - columnX))[0];
     const strong = c.evidence.includes("سعر الشراء") || c.evidence.includes("الكود");
     const inColumn = chosen && columnX !== null ? Math.abs(chosen.x - columnX) < 60 : true;
-    const confidence: Confidence = !chosen ? "low" : strong && pc.length === 1 && inColumn ? "high" : strong ? "medium" : "low";
-    return {
-      line, index, ocr: ocr[c.oi], evidence: c.evidence,
-      publicPrice: chosen ? strip(chosen.value) : null,
-      alternatives: pc.filter(t => t !== chosen).map(t => strip(t.value)),
-      confidence,
-    };
+    let confidence: Confidence = !chosen ? "low" : strong && pc.length === 1 && inColumn ? "high" : strong ? "medium" : "low";
+    const evidence = [...c.evidence];
+    const alternatives = pc.filter(t => t !== chosen).map(t => strip(t.value));
+    let publicPrice = chosen ? strip(chosen.value) : null;
+
+    // مراجعة بالخصم المطبوع: سعر الجمهور × (1 − الخصم) لازم يطلع سعر الشراء.
+    // لو مطابق ده تأكيد؛ لو مش مطابق غالباً الرقم اتقرا غلط (148.20 اتقرا 140)، فبنقترح المحسوب من الخصم وبنقلل الثقة.
+    const cost = D(lines[index].unitCostEgp || "0");
+    const pcts = percentsIn(ocr[c.oi]);
+    if (cost.gt(0) && pcts.length > 0) {
+      const fits = (v: Decimal) => pcts.some(p => near(v.times(D(1).minus(p.div(100))), cost, cost.times(0.002).plus(0.02)));
+      const derived = pcts.map(p => r2(cost.div(D(1).minus(p.div(100)))))
+        .filter(v => v.gt(cost.times(MIN_RATIO)) && v.lte(cost.times(MAX_RATIO)));
+      if (chosen && fits(chosen.value)) {
+        evidence.push("الخصم");
+      } else if (derived.length > 0) {
+        const alt = pc.find(t => fits(t.value));
+        const suggestion = alt ? strip(alt.value) : strip(derived[0]);
+        if (publicPrice && publicPrice !== suggestion && !alternatives.includes(publicPrice)) alternatives.unshift(publicPrice);
+        const i = alternatives.indexOf(suggestion);
+        if (i >= 0) alternatives.splice(i, 1);
+        publicPrice = suggestion;
+        evidence.push(alt ? "الخصم" : "محسوب من الخصم");
+        confidence = alt && strong ? "medium" : "low";
+      }
+    }
+    return { line, index, ocr: ocr[c.oi], evidence, publicPrice, alternatives, confidence };
   });
 }
 
