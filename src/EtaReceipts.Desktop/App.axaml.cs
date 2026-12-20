@@ -16,11 +16,22 @@ public partial class App : Application
 
     public override void OnFrameworkInitializationCompleted()
     {
+        // أي خطأ مش متوقع بيتكتب في الـlog وبيظهر في شريط تحت الشباك
+        AppDomain.CurrentDomain.UnhandledException += (_, e) => Log.Error("Unhandled", e.ExceptionObject as Exception);
+        TaskScheduler.UnobservedTaskException += (_, e) => { Log.Error("Unobserved task", e.Exception); e.SetObserved(); };
+        Avalonia.Threading.Dispatcher.UIThread.UnhandledException += (_, e) =>
+        {
+            Log.Error("UI", e.Exception);
+            if ((Current?.ApplicationLifetime as IClassicDesktopStyleApplicationLifetime)?.MainWindow?.DataContext is MainViewModel vm)
+                vm.ReportError("حصل خطأ: " + e.Exception.Message);
+            e.Handled = true;
+        };
         if (ApplicationLifetime is IClassicDesktopStyleApplicationLifetime desktop)
         {
             var args = desktop.Args ?? [];
             var i = Array.IndexOf(args, "--data");
             if (i >= 0 && i + 1 < args.Length) DataFolder = args[i + 1];
+            Log.Info($"Start {typeof(App).Assembly.GetName().Version} data={DataFolder} os={Environment.OSVersion}");
             var window = new MainWindow();
             window.DataContext = new MainViewModel(new ReceiptBook(new DataStore(DataFolder)), new WindowUi(window));
             desktop.MainWindow = window;

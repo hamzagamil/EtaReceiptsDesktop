@@ -206,24 +206,77 @@ public partial class NewReceiptViewModel : ObservableObject
     // ===== الصوت =====
     private VoiceModel Model => Enum.TryParse<VoiceModel>(_book.Settings.VoiceModel, out var m) ? m : VoiceModel.LargeV3Turbo;
 
+    [ObservableProperty] private bool _needModel;
+    [ObservableProperty] private string _downloadButtonText = "";
+
+    /// <summary>آخر رسالة صوت (تنبيه أو حالة)، بتظهر في شريط تحت ما بيستخباش.</summary>
+    public string VoiceStatus => VoiceProblems.Length > 0 ? VoiceProblems.Split('\n')[0] + (VoiceProblems.Contains('\n') ? " …" : "") : VoiceNotes.Split('\n')[0];
+    public bool VoiceStatusIsProblem => VoiceProblems.Length > 0;
+    partial void OnVoiceProblemsChanged(string value) { OnPropertyChanged(nameof(VoiceStatus)); OnPropertyChanged(nameof(VoiceStatusIsProblem)); }
+    partial void OnVoiceNotesChanged(string value) => OnPropertyChanged(nameof(VoiceStatus));
+
+    private void Problem(string message, Exception? e = null)
+    {
+        VoiceProblems = message;
+        Log.Error("Voice: " + message, e);
+    }
+
+    private bool EnsureModel()
+    {
+        if (_stt.HasModel(Model)) { NeedModel = false; return true; }
+        NeedModel = true;
+        DownloadButtonText = $"نزّل موديل الصوت دلوقتي ({Model switch { VoiceModel.Small => "حوالي 190", VoiceModel.Medium => "حوالي 540", _ => "حوالي 570" }} ميجا، مرة واحدة)";
+        VoiceNotes = "";
+        Problem($"موديل تحويل الكلام لنص ({Model}) مش متنزل على الجهاز ده. دوس الزرار الأزرق «نزّل موديل الصوت دلوقتي»، وبعدها جرّب تاني.");
+        Log.Info($"Voice model missing at {_stt.ModelPath(Model)}");
+        return false;
+    }
+
+    [RelayCommand]
+    private async Task DownloadModel()
+    {
+        VoiceBusy = true;
+        VoiceProblems = "";
+        try
+        {
+            var model = Model;
+            Log.Info($"Downloading voice model {model}");
+            var progress = new Progress<long>(mb => VoiceNotes = $"بنزّل موديل الصوت… {mb} ميجا");
+            await Task.Run(() => _stt.DownloadAsync(model, progress));
+            NeedModel = false;
+            VoiceNotes = "اتنزل الموديل. دوس «ابدأ التسجيل» أو «ارفع ملف صوت».";
+            Log.Info("Voice model downloaded");
+        }
+        catch (Exception e) { VoiceNotes = ""; Problem("ما قدرتش أنزّل الموديل: " + e.Message + " (اتأكد إن النت شغال وإن huggingface.co مش مقفول)", e); }
+        finally { VoiceBusy = false; }
+    }
+
     [RelayCommand]
     private async Task ToggleRecord()
     {
         VoiceProblems = "";
+        Log.Info("Record clicked, recording=" + _mic.IsRecording);
         if (!_mic.IsRecording)
         {
-            if (!_stt.HasModel(Model)) { VoiceProblems = "موديل الصوت مش متنزل. نزّله من تبويب الإعدادات (مرة واحدة)."; return; }
+            if (!EnsureModel()) return;
             try
             {
+                var devices = MicRecorder.DeviceCount;
+                Log.Info("Mic devices: " + devices);
                 _mic.Start();
                 RecordButtonText = "وقّف وحوّل لنص";
-                VoiceNotes = "بسجّل… قول الأصناف والكميات والأسعار، مثلاً: اتنين كابريس بمية وتمانية، وعلبة بنادول بخمسين.";
+                VoiceNotes = "بسجّل دلوقتي… قول الأصناف والكميات والأسعار، مثلاً: اتنين كابريس بمية وتمانية، وعلبة بنادول بخمسين.";
             }
-            catch (Exception e) { VoiceProblems = "ما قدرتش أبدأ التسجيل: " + e.Message; }
+            catch (Exception e) { Problem("ما قدرتش أبدأ التسجيل من المايك: " + e.Message + ". اتأكد إن المايك متوصل، وإن ويندوز مسموح له يستخدم المايك (Settings > Privacy > Microphone).", e); }
             return;
         }
         RecordButtonText = "ابدأ التسجيل";
-        await TranscribeAndApply(async () => await _mic.StopAsync());
+        await TranscribeAndApply(async () =>
+        {
+            var wav = await _mic.StopAsync();
+            Log.Info($"Recorded {wav.Length} bytes");
+            return wav;
+        });
     }
 
     /// <summary>ملف صوت جاهز (فويس واتساب ogg، أو mp3، m4a، wav...) بيعدي على نفس الخطوات.</summary>
@@ -231,10 +284,14 @@ public partial class NewReceiptViewModel : ObservableObject
     private async Task UploadAudio()
     {
         VoiceProblems = "";
-        if (_mic.IsRecording) { VoiceProblems = "وقّف التسجيل الأول."; return; }
-        if (!_stt.HasModel(Model)) { VoiceProblems = "موديل الصوت مش متنزل. نزّله من تبويب الإعدادات (مرة واحدة)."; return; }
-        var path = await _ui.PickAudioFileAsync();
-        if (path is null) return;
+        Log.Info("Upload audio clicked");
+        if (_mic.IsRecording) { Problem("وقّف التسجيل الأول."); return; }
+        if (!EnsureModel()) return;
+        string? path;
+        try { path = await _ui.PickAudioFileAsync(); }
+        catch (Exception e) { Problem("ما قدرتش أفتح شباك اختيار الملف: " + e.Message, e); return; }
+        Log.Info("Picked audio: " + (path ?? "(cancelled)"));
+        if (path is null) { VoiceNotes = "ما اخترتش ملف."; return; }
         await TranscribeAndApply(() =>
         {
             VoiceNotes = $"بقرا {Path.GetFileName(path)}…";
@@ -248,17 +305,20 @@ public partial class NewReceiptViewModel : ObservableObject
         try
         {
             var wav = await getWav();
-            if (wav.Length < 16000) { VoiceProblems = "الصوت قصير أوي أو فاضي."; VoiceNotes = ""; return; }
-            VoiceNotes = "بحوّل الكلام لنص…";
+            if (wav.Length < 16000) { Problem("الصوت قصير أوي أو فاضي (أقل من نص ثانية)."); VoiceNotes = ""; return; }
+            VoiceNotes = "بحوّل الكلام لنص… (أول مرة بتاخد وقت أطول عشان الموديل بيتحمّل)";
             var prompt = string.Join("، ", _book.Items.Select(i => i.Name).Take(40));
             if (prompt.Length > 600) prompt = prompt[..600];
             var model = Model;
+            var sw = System.Diagnostics.Stopwatch.StartNew();
             var text = await Task.Run(() => _stt.TranscribeAsync(model, wav, prompt));
+            Log.Info($"Transcribed {wav.Length} bytes in {sw.Elapsed.TotalSeconds:0.0}s, {text.Length} chars");
             Transcript = text;
             VoiceNotes = "";
+            if (string.IsNullOrWhiteSpace(text)) { Problem("الموديل ما طلّعش أي كلام من الصوت ده."); return; }
             ApplyTranscript();
         }
-        catch (Exception e) { VoiceProblems = "مشكلة في تحويل الكلام: " + e.Message; VoiceNotes = ""; }
+        catch (Exception e) { Problem("مشكلة في تحويل الكلام: " + e.Message, e); VoiceNotes = ""; }
         finally { VoiceBusy = false; }
     }
 

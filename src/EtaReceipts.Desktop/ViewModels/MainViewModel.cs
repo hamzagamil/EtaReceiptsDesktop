@@ -14,6 +14,11 @@ public partial class MainViewModel : ObservableObject
     public ExportViewModel ExportPage { get; }
 
     [ObservableProperty] private int _selectedTab;
+    [ObservableProperty] private string _errorText = "";
+
+    public string LogPath => Log.CurrentFile;
+
+    public void ReportError(string message) => ErrorText = $"{DateTime.Now:HH:mm} {message}  (التفاصيل في {Log.CurrentFile})";
 
     public string DataFolder => Book.Store.Folder;
 

@@ -9,6 +9,10 @@
         FlowDirection="RightToLeft"
         FontFamily="Segoe UI, Tahoma, Arial, DejaVu Sans"
         WindowStartupLocation="CenterScreen">
+  <DockPanel>
+  <Border DockPanel.Dock="Bottom" Background="#FDECEA" Padding="8,4" IsVisible="{Binding ErrorText, Converter={x:Static StringConverters.IsNotNullOrEmpty}}">
+    <TextBlock Text="{Binding ErrorText}" Foreground="#B3261E" TextWrapping="Wrap"/>
+  </Border>
   <TabControl SelectedIndex="{Binding SelectedTab}" Margin="8">
 
     <!-- ===================== الإعدادات ===================== -->
@@ -173,6 +177,17 @@
         <!-- اختيار الصنف والسعر -->
         <ScrollViewer Grid.Row="1" Grid.Column="1" Margin="10,0,0,0">
           <StackPanel Spacing="6">
+            <TextBlock Classes="h" Text="بالصوت"/>
+            <StackPanel Orientation="Horizontal">
+              <Button Content="{Binding RecordButtonText}" Command="{Binding ToggleRecordCommand}" IsEnabled="{Binding !VoiceBusy}"/>
+              <Button Content="ارفع ملف صوت (ogg، mp3، m4a، wav…)" Command="{Binding UploadAudioCommand}" IsEnabled="{Binding !VoiceBusy}"/>
+            </StackPanel>
+            <Button Content="{Binding DownloadButtonText}" Command="{Binding DownloadModelCommand}" IsVisible="{Binding NeedModel}" IsEnabled="{Binding !VoiceBusy}" Classes="accent" HorizontalAlignment="Left"/>
+            <TextBlock Classes="warn" Text="{Binding VoiceProblems}"/>
+            <TextBlock Classes="note" Text="{Binding VoiceNotes}"/>
+            <TextBox Text="{Binding Transcript}" AcceptsReturn="True" TextWrapping="Wrap" Height="70" Watermark="الكلام اللي اتسمع بيظهر هنا، وتقدر تكتب أو تعدّل بإيدك"/>
+            <Button Content="حلّل الكلام وضيف" Command="{Binding ApplyTranscriptCommand}" HorizontalAlignment="Left"/>
+            <Separator Margin="0,6"/>
             <TextBlock Classes="h" Text="ضيف صنف"/>
             <TextBox Text="{Binding Search}" Watermark="دوّر بالاسم أو الكود"/>
             <TextBlock Classes="note" Text="{Binding MatchesInfo}"/>
@@ -202,15 +217,7 @@
             </StackPanel>
             <TextBlock Classes="warn" Text="{Binding Message}"/>
 
-            <TextBlock Classes="h" Text="بالصوت" Margin="0,8,0,0"/>
-            <StackPanel Orientation="Horizontal">
-              <Button Content="{Binding RecordButtonText}" Command="{Binding ToggleRecordCommand}" IsEnabled="{Binding !VoiceBusy}"/>
-              <Button Content="ارفع ملف صوت (ogg، mp3، m4a، wav…)" Command="{Binding UploadAudioCommand}" IsEnabled="{Binding !VoiceBusy}"/>
-            </StackPanel>
-            <TextBox Text="{Binding Transcript}" AcceptsReturn="True" TextWrapping="Wrap" Height="70" Watermark="الكلام اللي اتسمع بيظهر هنا، وتقدر تكتب أو تعدّل بإيدك"/>
-            <Button Content="حلّل الكلام وضيف" Command="{Binding ApplyTranscriptCommand}" HorizontalAlignment="Left"/>
-            <TextBlock Classes="warn" Text="{Binding VoiceProblems}"/>
-            <TextBlock Classes="note" Text="{Binding VoiceNotes}"/>
+
           </StackPanel>
         </ScrollViewer>
 
@@ -222,7 +229,11 @@
           <TextBlock Text="موبايل (اختياري)" VerticalAlignment="Center"/>
           <TextBox Text="{Binding BuyerMobile}" MinWidth="140" FlowDirection="LeftToRight"/>
         </StackPanel>
-        <TextBlock Grid.Row="3" Grid.ColumnSpan="2" Text="{Binding Totals}" FontSize="16" FontWeight="SemiBold" Margin="0,10"/>
+        <StackPanel Grid.Row="3" Grid.ColumnSpan="2" Margin="0,10">
+          <TextBlock Text="{Binding Totals}" FontSize="16" FontWeight="SemiBold"/>
+          <TextBlock Text="{Binding VoiceStatus}" Classes="warn" IsVisible="{Binding VoiceStatusIsProblem}"/>
+          <TextBlock Text="{Binding VoiceStatus}" Classes="note" IsVisible="{Binding !VoiceStatusIsProblem}"/>
+        </StackPanel>
         <StackPanel Grid.Row="4" Grid.ColumnSpan="2" Orientation="Horizontal">
           <Button Content="إصدار الإيصال" Command="{Binding IssueCommand}" Classes="accent" MinWidth="160"/>
           <Button Content="فضّي" Command="{Binding ClearCommand}"/>
@@ -305,4 +316,5 @@
       </ScrollViewer>
     </TabItem>
   </TabControl>
+  </DockPanel>
 </Window>

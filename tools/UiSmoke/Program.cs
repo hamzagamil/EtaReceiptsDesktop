@@ -69,6 +69,9 @@ nr.Transcript = "اتنين كابريس بمية وتمانية، وتلاتة 
 nr.ApplyTranscriptCommand.Execute(null);
 Console.WriteLine("voice: " + nr.VoiceNotes.Replace('\n', ' ') + " || " + nr.VoiceProblems.Replace('\n', ' '));
 Shot(2, "4-new-receipt");
+await nr.UploadAudioCommand.ExecuteAsync(null);
+Console.WriteLine("upload without model: " + nr.VoiceStatus + " | needModel=" + nr.NeedModel);
+Shot(2, "4b-voice-no-model");
 nr.IssueCommand.Execute(null);
 Console.WriteLine("issue1: " + nr.Message);
 nr.Search = ""; nr.SelectedMatch = nr.Matches[0]; nr.QuantityText = "1"; nr.PriceText = "108"; nr.AddLineCommand.Execute(null);
