@@ -39,8 +39,8 @@ export function EtaSubmit({ version, onChanged }: { version: number; onChanged: 
       <h2 style={{ marginTop: 0 }}>إرسال مباشر للمصلحة</h2>
       {st && !st.configured ? (
         <p className="note">
-          محتاج بيانات نقطة البيع من البوابة (client ID و client secret للجهاز بالسيريال <span className="ltr">{st.serial || "اللي في الإعدادات"}</span>)
-          تتحط Worker secrets. لحد ما تتحط، استخدم ملفات الـZIP تحت.
+          محتاج حساب الـERP (اللي بيجيب المشتريات والأكواد) أو بيانات نقطة البيع للجهاز بالسيريال <span className="ltr">{st.serial || "اللي في الإعدادات"}</span>
+          متحطين Worker secrets. لحد ما يتحطوا، استخدم ملفات الـZIP تحت.
         </p>
       ) : (
         <>
@@ -49,6 +49,7 @@ export function EtaSubmit({ version, onChanged }: { version: number; onChanged: 
           <p className="note">
             عند المصلحة: {n("valid")} اتقبلوا، {n("submitted")} بيتراجعوا، {n("invalid")} فيهم غلط، {n("rejected")} اترفضوا قبل المراجعة.
             الحالة بتتحدّث لوحدها كل نص ساعة.
+            {st?.using === "erp" && " بيتبعت بحساب الـERP بسيريال الجهاز؛ لو المصلحة رفضته هيظهرلك إنك محتاج بيانات نقطة البيع."}
           </p>
           <div className="row">
             <button className="primary" onClick={send} disabled={busy || !st?.pending}>إرسال للمصلحة</button>

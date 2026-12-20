@@ -6,7 +6,7 @@ import type { ReceiptRecord, TaxRule } from "../core/model";
 import type { ReceivedInvoice } from "../core/portal";
 
 export type Receipt = ReceiptRecord & { seq: number; etaStatus?: string; etaErrors?: string[] };
-export interface EtaSubmitStatus { configured: boolean; serial: string; pending: number; late: number; counts: Record<string, number> }
+export interface EtaSubmitStatus { configured: boolean; using: "pos" | "erp" | null; serial: string; pending: number; late: number; counts: Record<string, number> }
 export interface ReceiptStats { total: number; pending: number; oldestPending: string | null }
 export interface SyncJob {
   phase: "search" | "recent" | "lines" | "done" | "failed"; message: string; errors: string[];

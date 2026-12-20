@@ -3,7 +3,8 @@
 //   POST {id}/connect/token، فورم grant_type=client_credentials و client_id و client_secret،
 //   وهيدرز posserial (سيريال الجهاز اللي في الإيصالات) و pososversion و posmodelframework و presharedkey.
 // البيانات Worker secrets بس (الـrepo Public): ETA_POS_CLIENT_ID و ETA_POS_CLIENT_SECRET و ETA_POS_PRESHARED_KEY،
-// واختياري ETA_POS_OS_VERSION و ETA_POS_MODEL_FRAMEWORK. السيريال من الإعدادات (نفس اللي في الإيصالات).
+// واختياري ETA_POS_OS_VERSION و ETA_POS_MODEL_FRAMEWORK. من غيرهم بنستخدم حساب الـERP (posCredentials).
+// السيريال من الإعدادات (نفس اللي في الإيصالات).
 import { apiUrl, EtaAuthFailed, type EtaEnv } from "./eta-api";
 
 export interface PosEnv extends EtaEnv {
@@ -15,10 +16,21 @@ export interface PosEnv extends EtaEnv {
 }
 
 export class PosNotConfigured extends Error {
-  constructor() { super("بيانات نقطة البيع مش متظبطة: حط ETA_POS_CLIENT_ID و ETA_POS_CLIENT_SECRET (و ETA_POS_PRESHARED_KEY لو عندك) كـWorker secrets."); }
+  constructor() { super("مفيش بيانات دخول للمصلحة: حط حساب الـERP (ETA_CLIENT_ID و ETA_CLIENT_SECRET)، أو بيانات نقطة البيع (ETA_POS_CLIENT_ID و ETA_POS_CLIENT_SECRET)، كـWorker secrets."); }
 }
 
-export const posConfigured = (env: PosEnv) => !!(env.ETA_POS_CLIENT_ID?.trim() && env.ETA_POS_CLIENT_SECRET?.trim());
+/**
+ * بيانات الدخول: بتوع نقطة البيع لو متحطين، وإلا حساب الـERP نفسه (ETA_CLIENT_ID و ETA_CLIENT_SECRET).
+ * توثيق المصلحة ما بيقولش صراحة مين ينفع يبعت إيصالات: صفحة Authenticate POS بتقول "taxpayer system"
+ * وأسئلة الإيصال بتتكلم عن "ERP or POS device" وعن "If submitted by a POS"، فبنجرب الـERP بهيدرز الجهاز.
+ */
+export function posCredentials(env: PosEnv): { id: string; secret: string; source: "pos" | "erp" } | null {
+  if (env.ETA_POS_CLIENT_ID?.trim() && env.ETA_POS_CLIENT_SECRET?.trim()) return { id: env.ETA_POS_CLIENT_ID.trim(), secret: env.ETA_POS_CLIENT_SECRET.trim(), source: "pos" };
+  if (env.ETA_CLIENT_ID?.trim() && env.ETA_CLIENT_SECRET?.trim()) return { id: env.ETA_CLIENT_ID.trim(), secret: env.ETA_CLIENT_SECRET.trim(), source: "erp" };
+  return null;
+}
+
+export const posConfigured = (env: PosEnv) => posCredentials(env) !== null;
 
 interface Token { token: string; expiresAt: number; key: string }
 let memo: Token | null = null;
@@ -27,9 +39,10 @@ const idUrl = (env: EtaEnv) => (env.ETA_ID_URL || "https://id.eta.gov.eg").repla
 
 /** توكن نقطة البيع (ساعة). بيتخزن في الذاكرة و D1 لنفس الـclient والسيريال. */
 export async function posToken(env: PosEnv, serial: string, force = false): Promise<string> {
-  if (!posConfigured(env)) throw new PosNotConfigured();
+  const cred = posCredentials(env);
+  if (!cred) throw new PosNotConfigured();
   if (!serial.trim()) throw new EtaAuthFailed("سيريال الجهاز فاضي في الإعدادات");
-  const id = env.ETA_POS_CLIENT_ID!.trim();
+  const id = cred.id;
   const key = `${id}|${serial.trim()}`;
   const fresh = (t: Token | null) => (t && t.key === key && t.expiresAt - Date.now() > 300_000 ? t : null);
   if (!force) {
@@ -38,7 +51,7 @@ export async function posToken(env: PosEnv, serial: string, force = false): Prom
     const t = row ? (JSON.parse(row.json) as Token) : null;
     if (fresh(t)) { memo = t; return t!.token; }
   }
-  const form = new URLSearchParams({ grant_type: "client_credentials", client_id: id, client_secret: env.ETA_POS_CLIENT_SECRET!.trim() });
+  const form = new URLSearchParams({ grant_type: "client_credentials", client_id: id, client_secret: cred.secret });
   const r = await fetch(`${idUrl(env)}/connect/token`, {
     method: "POST",
     headers: {
@@ -55,14 +68,16 @@ export async function posToken(env: PosEnv, serial: string, force = false): Prom
   try { body = JSON.parse(text); } catch { /* مش JSON */ }
   if (!r.ok || !body.access_token) {
     const reasons: Record<string, string> = {
-      invalid_client: "الـclient ID أو الـsecret بتوع نقطة البيع غلط", invalid_clientsecret: "الـclient secret بتاع نقطة البيع غلط",
+      invalid_client: "الـclient ID أو الـsecret مش مقبولين", invalid_clientsecret: "الـclient secret مش مقبول",
       unauthorized_client: "نقطة البيع دي مش مسموحلها، أو مش متفعلة، أو حسابها متوقف",
       invalid_posserial: "سيريال الجهاز في الإعدادات مش متسجل بالـclient ده",
       invalid_presharedkey: "الـpre-shared key غلط", invalid_pososversion: "إصدار نظام الجهاز (ETA_POS_OS_VERSION) مش مقبول",
       invalid_posmodelframework: "موديل الجهاز (ETA_POS_MODEL_FRAMEWORK) مش مقبول",
     };
     const why = (body.error && reasons[body.error]) ?? (body.error ? `${body.error}${body.error_description ? ` (${body.error_description})` : ""}` : `رد بـ${r.status}${text ? `: ${text.slice(0, 160)}` : ""}`);
-    throw new EtaAuthFailed(`المصلحة رفضت تسجيل دخول نقطة البيع: ${why}`);
+    throw new EtaAuthFailed(cred.source === "erp"
+      ? `المصلحة رفضت إرسال الإيصالات بحساب الـERP (${why}). يبقى محتاج بيانات نقطة البيع من البوابة: ETA_POS_CLIENT_ID و ETA_POS_CLIENT_SECRET`
+      : `المصلحة رفضت تسجيل دخول نقطة البيع: ${why}`);
   }
   const t: Token = { token: body.access_token, expiresAt: Date.now() + (body.expires_in ?? 3600) * 1000, key };
   memo = t;

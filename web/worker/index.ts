@@ -8,7 +8,7 @@ import type { ReceiptRecord } from "../src/core/model";
 import { checkChain, importReceipt, issueReceipt, nextPreviousUuid } from "../src/core/book";
 import { buildZips, defaultLimits, splitIntoFiles } from "../src/core/packager";
 import { errorLines, parseSubmissionDetails, parseSubmitResponse, tooLate, type EtaReceiptStatus } from "../src/core/submission";
-import { posConfigured, posSend, PosNotConfigured, type PosEnv } from "./eta-receipts";
+import { posConfigured, posCredentials, posSend, PosNotConfigured, type PosEnv } from "./eta-receipts";
 import { parseNumber, ZERO } from "../src/core/money";
 import { PaymentMethods } from "../src/core/model";
 import { computeStock } from "../src/core/portal";
@@ -507,6 +507,7 @@ app.get("/eta/submit/status", async c => {
   ]);
   return c.json({
     configured: posConfigured(c.env as PosEnv),
+    using: posCredentials(c.env as PosEnv)?.source ?? null,
     serial: (await getSettings(db)).deviceSerialNumber,
     pending: pending.length,
     late: pending.filter(r => tooLate(r.dateTimeIssuedUtc)).length,
