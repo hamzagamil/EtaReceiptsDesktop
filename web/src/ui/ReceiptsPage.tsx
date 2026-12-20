@@ -39,6 +39,17 @@ export function ReceiptsPage({ version }: { version: number }) {
     } catch (e) { setErr((e as Error).message); }
   };
 
+  const resend = async (r: Receipt) => {
+    if (!confirm(`تبعت الإيصال ${r.receiptNumber} للمصلحة تاني؟`)) return;
+    setMsg(""); setErr("");
+    try {
+      const x = await api.etaSubmit([r.uuid]);
+      setMsg(x.accepted ? "اتبعت والمصلحة بتراجعه. دوس «حدّث الحالة» في صفحة الرفع بعد شوية." : "اترفض تاني: السبب ظاهر جنبه.");
+      if (x.stopped) setErr(x.stopped);
+      await load();
+    } catch (e) { setErr((e as Error).message); }
+  };
+
   let pretty = "";
   if (sel?.documentJson) { try { pretty = JSON.stringify(JSON.parse(sel.documentJson), null, 2); } catch { pretty = sel.documentJson; } }
 
@@ -57,7 +68,7 @@ export function ReceiptsPage({ version }: { version: number }) {
                   <td className="ltr">{r.receiptNumber}</td>
                   <td className="ltr note">{localTime(r.dateTimeIssuedUtc)}</td>
                   <td className="num">{show(r.totalAmount)}</td>
-                  <td>{r.summary}<div className="note">{r.exportedZip ? "في " + r.exportedZip : "لسه ما اتحطش في ZIP"}</div></td>
+                  <td>{r.summary}<div className="note">{whereIs(r)}</div></td>
                 </tr>
               ))}
               {rows.length === 0 && <tr><td colSpan={4} className="note">مفيش إيصالات لسه.</td></tr>}
@@ -77,6 +88,17 @@ export function ReceiptsPage({ version }: { version: number }) {
         {sel ? (
           <>
             <p className="ltr note">UUID: {sel.uuid}<br />previousUUID: {sel.previousUuid || "(فاضي)"}</p>
+            {(() => {
+              const row = rows.find(x => x.uuid === sel.uuid);
+              if (!row?.etaStatus) return null;
+              return (
+                <div className={row.etaStatus === "valid" ? "ok" : row.etaStatus === "submitted" ? "note" : "box-warn"}>
+                  عند المصلحة: {ETA_STATUS[row.etaStatus] ?? row.etaStatus}
+                  {row.etaErrors?.length ? <ul>{row.etaErrors.map((e, i) => <li key={i}>{e}</li>)}</ul> : null}
+                  {(row.etaStatus === "invalid" || row.etaStatus === "rejected") && <button onClick={() => void resend(row)}>ابعته تاني</button>}
+                </div>
+              );
+            })()}
             <pre className="json">{pretty || "بحمّل…"}</pre>
           </>
         ) : <p className="note">اختار إيصال عشان تشوف المستند.</p>}
@@ -84,4 +106,13 @@ export function ReceiptsPage({ version }: { version: number }) {
     </div>
     </>
   );
+}
+
+const ETA_STATUS: Record<string, string> = {
+  submitted: "اتبعت وبيتراجع", valid: "اتقبل (Valid)", invalid: "فيه غلط (Invalid)", rejected: "اترفض قبل المراجعة", cancelled: "اتلغى",
+};
+
+function whereIs(r: Receipt): string {
+  if (r.etaStatus) return `اتبعت مباشرة: ${ETA_STATUS[r.etaStatus] ?? r.etaStatus}`;
+  return r.exportedZip ? "في " + r.exportedZip : "لسه ما اتبعتش ولا اتحط في ZIP";
 }

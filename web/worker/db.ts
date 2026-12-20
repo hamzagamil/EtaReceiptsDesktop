@@ -3,7 +3,7 @@ import { defaultSettings, type AppSettings, type CatalogItem } from "../src/core
 import type { ReceiptRecord } from "../src/core/model";
 import type { ReceivedInvoice } from "../src/core/portal";
 
-const SCHEMA_VERSION = 4;
+const SCHEMA_VERSION = 5;
 
 const SCHEMA: string[] = [
   `CREATE TABLE IF NOT EXISTS meta (key TEXT PRIMARY KEY, value TEXT NOT NULL)`,
@@ -44,6 +44,16 @@ const SCHEMA: string[] = [
   // v4: إيصالات مستنية أكواد EGS (src/core/held.ts)
   `CREATE TABLE IF NOT EXISTS held_receipts (id TEXT PRIMARY KEY, created_at TEXT NOT NULL, status TEXT NOT NULL, json TEXT NOT NULL)`,
   `CREATE INDEX IF NOT EXISTS held_status ON held_receipts (status, created_at)`,
+  // v5: الرفع المباشر للمصلحة (src/core/submission.ts): حالة كل إيصال اتبعت بالـAPI
+  `CREATE TABLE IF NOT EXISTS receipt_eta (
+     uuid TEXT PRIMARY KEY,
+     status TEXT NOT NULL,
+     submission_uuid TEXT NOT NULL DEFAULT '',
+     long_id TEXT NOT NULL DEFAULT '',
+     errors TEXT NOT NULL DEFAULT '[]',
+     submitted_at TEXT NOT NULL DEFAULT '',
+     checked_at TEXT NOT NULL DEFAULT '')`,
+  `CREATE INDEX IF NOT EXISTS receipt_eta_status ON receipt_eta (status, submission_uuid)`,
 ];
 
 let ready: Promise<void> | null = null;
@@ -108,21 +118,28 @@ export async function batchAll(db: D1Database, stmts: D1PreparedStatement[], siz
 interface ReceiptRow {
   seq: number; uuid: string; previous_uuid: string; receipt_number: string; issued_utc: string; total_amount: string;
   line_count: number; summary: string; document_json: string; exported_zip: string; exported_at: string;
+  eta_status?: string | null; eta_errors?: string | null;
 }
 
-const toRecord = (r: ReceiptRow): ReceiptRecord & { seq: number } => ({
+/** حالة الإيصال عند المصلحة لو اتبعت مباشرة (receipt_eta). */
+export interface ReceiptEta { etaStatus: string; etaErrors: string[] }
+
+const toRecord = (r: ReceiptRow): ReceiptRecord & { seq: number } & Partial<ReceiptEta> => ({
   seq: r.seq, uuid: r.uuid, previousUuid: r.previous_uuid, receiptNumber: r.receipt_number, dateTimeIssuedUtc: r.issued_utc,
   totalAmount: r.total_amount, lineCount: r.line_count, summary: r.summary, documentJson: r.document_json,
   exportedZip: r.exported_zip, exportedAtUtc: r.exported_at,
+  ...(r.eta_status != null ? { etaStatus: r.eta_status, etaErrors: JSON.parse(r.eta_errors || "[]") as string[] } : {}),
 });
 
-const LIST_COLS = `seq, uuid, previous_uuid, receipt_number, issued_utc, total_amount, line_count, summary, '' AS document_json, exported_zip, exported_at`;
+const LIST_COLS = `r.seq, r.uuid, r.previous_uuid, r.receipt_number, r.issued_utc, r.total_amount, r.line_count, r.summary, '' AS document_json,
+  r.exported_zip, r.exported_at, e.status AS eta_status, e.errors AS eta_errors`;
 
-/** الإيصالات من الأحدث للأقدم، من غير المستند نفسه (خفيفة). */
-export async function listReceipts(db: D1Database, limit = 200, beforeSeq?: number): Promise<(ReceiptRecord & { seq: number })[]> {
+/** الإيصالات من الأحدث للأقدم، من غير المستند نفسه (خفيفة)، ومعاها حالتها عند المصلحة لو اتبعتت مباشرة. */
+export async function listReceipts(db: D1Database, limit = 200, beforeSeq?: number): Promise<(ReceiptRecord & { seq: number } & Partial<ReceiptEta>)[]> {
+  const from = `FROM receipts r LEFT JOIN receipt_eta e ON e.uuid = r.uuid`;
   const q = beforeSeq
-    ? db.prepare(`SELECT ${LIST_COLS} FROM receipts WHERE seq < ? ORDER BY seq DESC LIMIT ?`).bind(beforeSeq, limit)
-    : db.prepare(`SELECT ${LIST_COLS} FROM receipts ORDER BY seq DESC LIMIT ?`).bind(limit);
+    ? db.prepare(`SELECT ${LIST_COLS} ${from} WHERE r.seq < ? ORDER BY r.seq DESC LIMIT ?`).bind(beforeSeq, limit)
+    : db.prepare(`SELECT ${LIST_COLS} ${from} ORDER BY r.seq DESC LIMIT ?`).bind(limit);
   return (await q.all<ReceiptRow>()).results.map(toRecord);
 }
 
@@ -162,7 +179,7 @@ export async function receiptStats(db: D1Database): Promise<{ total: number; pen
 
 export async function listZips(db: D1Database): Promise<{ name: string; receipts: number; exportedAt: string }[]> {
   const { results } = await db.prepare(`SELECT exported_zip AS name, COUNT(*) AS receipts, MAX(exported_at) AS exportedAt
-    FROM receipts WHERE exported_zip <> '' GROUP BY exported_zip ORDER BY MAX(exported_at) DESC, exported_zip DESC`).all<{ name: string; receipts: number; exportedAt: string }>();
+    FROM receipts WHERE exported_zip <> '' AND exported_zip NOT LIKE 'api:%' GROUP BY exported_zip ORDER BY MAX(exported_at) DESC, exported_zip DESC`).all<{ name: string; receipts: number; exportedAt: string }>();
   return results;
 }
 

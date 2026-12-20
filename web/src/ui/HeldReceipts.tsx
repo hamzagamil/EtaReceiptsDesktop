@@ -25,7 +25,7 @@ export function HeldReceipts({ version, onIssued }: { version: number; onIssued:
   };
   useEffect(() => { void load(); }, [version]);
 
-  const run = async (f: () => Promise<{ checked: number; issued: string[]; needAction: number } | { ok: true }>, done: (r: never) => string) => {
+  const run = async (f: () => Promise<{ checked: number; issued: string[]; needAction: number; sent?: number } | { ok: true }>, done: (r: never) => string) => {
     setBusy(true); setMsg(""); setErr("");
     try {
       const r = await f();
@@ -35,16 +35,16 @@ export function HeldReceipts({ version, onIssued }: { version: number; onIssued:
     } catch (e) { setErr((e as Error).message); }
     finally { setBusy(false); }
   };
-  const summary = (r: { checked: number; issued: string[]; needAction: number }) =>
+  const summary = (r: { checked: number; issued: string[]; needAction: number; sent?: number }) =>
     r.checked === 0 ? "مفيش إيصالات مستنية."
-      : (r.issued.length ? `اتصدر ${r.issued.length} إيصال (${r.issued.join("، ")}) وراحوا لقايمة الـZIP: ارفعهم خلال 24 ساعة. ` : "لسه مفيش أكواد اتقبلت. ")
+      : (r.issued.length ? `اتصدر ${r.issued.length} إيصال (${r.issued.join("، ")})${r.sent ? ` واتبعت منهم ${r.sent} للمصلحة` : ": ارفعهم خلال 24 ساعة"}. ` : "لسه مفيش أكواد اتقبلت. ")
         + (r.needAction ? `${r.needAction} محتاجين تدخلك.` : "");
 
   if (open.length === 0 && issued.length === 0) return null;
   return (
     <div className="card" style={{ marginBottom: "1rem" }}>
       <h3 style={{ marginTop: 0 }}>إيصالات مستنية أكواد EGS</h3>
-      <p className="note">بتتفحص لوحدها كل نص ساعة. أول ما كل أصناف الإيصال ياخدوا أكواد معتمدة بيتصدر بوقت إصداره الفعلي (المصلحة بتقبل الإيصال لحد 24 ساعة من وقت إصداره بس)، وبيروح لقايمة الـZIP.</p>
+      <p className="note">بتتفحص لوحدها كل نص ساعة. أول ما كل أصناف الإيصال ياخدوا أكواد معتمدة بيتصدر بوقت إصداره الفعلي (المصلحة بتقبل الإيصال لحد 24 ساعة من وقت إصداره بس)، ولو الإرسال المباشر متظبط بيتبعت للمصلحة على طول، وإلا بيروح لقايمة الـZIP.</p>
       <div className="row">
         <button onClick={() => run(api.checkHeld, summary)} disabled={busy}>افحص دلوقتي</button>
       </div>

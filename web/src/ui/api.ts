@@ -5,7 +5,8 @@ import type { AppSettings, CatalogItem } from "../core/catalog";
 import type { ReceiptRecord, TaxRule } from "../core/model";
 import type { ReceivedInvoice } from "../core/portal";
 
-export type Receipt = ReceiptRecord & { seq: number };
+export type Receipt = ReceiptRecord & { seq: number; etaStatus?: string; etaErrors?: string[] };
+export interface EtaSubmitStatus { configured: boolean; serial: string; pending: number; late: number; counts: Record<string, number> }
 export interface ReceiptStats { total: number; pending: number; oldestPending: string | null }
 export interface SyncJob {
   phase: "search" | "recent" | "lines" | "done" | "failed"; message: string; errors: string[];
@@ -70,13 +71,17 @@ export const api = {
     buyer: { name?: string; mobileNumber?: string }; paymentMethod: string; savePrices: boolean;
   }) => call<HeldReceipt>("POST", "/receipts/hold", body),
   heldReceipts: () => call<{ open: HeldReceipt[]; issued: HeldReceipt[] }>("GET", "/receipts/held"),
-  checkHeld: () => call<{ checked: number; issued: string[]; needAction: number }>("POST", "/receipts/held/check"),
-  retryHeld: (id: string) => call<{ checked: number; issued: string[]; needAction: number }>("POST", `/receipts/held/${encodeURIComponent(id)}/retry`),
+  checkHeld: () => call<{ checked: number; issued: string[]; needAction: number; sent?: number }>("POST", "/receipts/held/check"),
+  retryHeld: (id: string) => call<{ checked: number; issued: string[]; needAction: number; sent?: number }>("POST", `/receipts/held/${encodeURIComponent(id)}/retry`),
   cancelHeld: (id: string) => call<{ ok: true }>("POST", `/receipts/held/${encodeURIComponent(id)}/cancel`),
   receipts: (before?: number) => call<{ receipts: Receipt[]; stats: ReceiptStats }>("GET", "/receipts" + (before ? `?before=${before}` : "")),
   receipt: (uuid: string) => call<Receipt>("GET", `/receipts/${encodeURIComponent(uuid)}`),
   checkChain: () => call<{ count: number; problems: string[] }>("GET", "/receipts/check-chain"),
 
+  etaSubmitStatus: () => call<EtaSubmitStatus>("GET", "/eta/submit/status"),
+  /** uuids: إيصالات معينة تتبعت تاني (اللي اترفضت أو Invalid)؛ من غيرها كل اللي لسه ما اتبعتش. */
+  etaSubmit: (uuids?: string[]) => call<{ sent: number; accepted: number; rejected: number; stopped: string | null }>("POST", "/eta/submit", uuids ? { uuids } : {}),
+  etaSubmitCheck: () => call<{ checked: number; valid: number; invalid: number; waiting: number }>("POST", "/eta/submit/check"),
   zips: () => call<{ zips: { name: string; receipts: number; exportedAt: string }[]; stats: ReceiptStats }>("GET", "/zips"),
   makeZips: () => call<{ zips: { name: string; receipts: number; files: number }[] }>("POST", "/zips"),
   returnZip: (name: string) => call<{ returned: number }>("POST", `/zips/${encodeURIComponent(name)}/return`),

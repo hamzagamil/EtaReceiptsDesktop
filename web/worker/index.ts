@@ -6,7 +6,9 @@ import { checkHeld, heldNote, needsAction, type HeldReceipt, type HeldStatus } f
 import { calculate } from "../src/core/eta";
 import type { ReceiptRecord } from "../src/core/model";
 import { checkChain, importReceipt, issueReceipt, nextPreviousUuid } from "../src/core/book";
-import { buildZips } from "../src/core/packager";
+import { buildZips, defaultLimits, splitIntoFiles } from "../src/core/packager";
+import { errorLines, parseSubmissionDetails, parseSubmitResponse, tooLate, type EtaReceiptStatus } from "../src/core/submission";
+import { posConfigured, posSend, PosNotConfigured, type PosEnv } from "./eta-receipts";
 import { parseNumber, ZERO } from "../src/core/money";
 import { PaymentMethods } from "../src/core/model";
 import { computeStock } from "../src/core/portal";
@@ -40,7 +42,7 @@ app.use(async (c, next) => {
 app.onError((err, c) => {
   if (err instanceof HTTPException) return c.json({ error: err.message }, err.status);
   if (err instanceof ImportRefused) return c.json({ error: err.message }, 409);
-  if (err instanceof EtaNotConfigured || err instanceof EtaAuthFailed) return c.json({ error: err.message }, 502);
+  if (err instanceof EtaNotConfigured || err instanceof EtaAuthFailed || err instanceof PosNotConfigured) return c.json({ error: err.message }, 502);
   console.error(err);
   return c.json({ error: err instanceof Error ? err.message : String(err) }, 500);
 });
@@ -335,7 +337,7 @@ app.post("/receipts/hold", async c => {
  * بيشوف الإيصالات المستنية: لو فيه أي واحد، بيسأل المصلحة عن حالة طلبات الأكواد (وبيربط الأكواد المعتمدة بالأصناف)،
  * وكل إيصال أصنافه كلها خدت أكواد بيتصدر (بالترتيب، بوقت دلوقتي). كود اترفض أو صنف من غير طلب = محتاج البائع.
  */
-async function processHeld(env: Env): Promise<{ checked: number; issued: string[]; needAction: number; error?: string }> {
+async function processHeld(env: Env): Promise<{ checked: number; issued: string[]; needAction: number; sent?: number; error?: string }> {
   const db = env.DB;
   await ensureSchema(db);
   const waiting = await listHeld(db, ["waiting"]);
@@ -344,7 +346,8 @@ async function processHeld(env: Env): Promise<{ checked: number; issued: string[
   try { state = await refreshCodeRequests(env); }
   catch (e) { return { checked: 0, issued: [], needAction: 0, error: `ما قدرتش أسأل المصلحة عن الأكواد: ${(e as Error).message}` }; }
   const [items, settings] = await Promise.all([listItems(db), getSettings(db)]);
-  const out = { checked: waiting.length, issued: [] as string[], needAction: 0 };
+  const out = { checked: waiting.length, issued: [] as string[], needAction: 0, sent: 0 };
+  const issuedUuids: string[] = [];
   const now = () => new Date().toISOString();
   for (const h of waiting) {
     const check = checkHeld(h, items, settings.rin, state.pending, state.rejected);
@@ -361,10 +364,16 @@ async function processHeld(env: Env): Promise<{ checked: number; issued: string[
       const r = await issueNow(db, { lines: h.lines, buyer: { name: h.buyer.name ?? "", mobileNumber: h.buyer.mobileNumber ?? "" }, paymentMethod: h.paymentMethod });
       await heldStmt(db, { ...h, status: "issued", note: "", checkedAt: now(), receiptUuid: r.uuid, receiptNumber: r.receiptNumber, issuedAt: r.dateTimeIssuedUtc }).run();
       out.issued.push(r.receiptNumber);
+      issuedUuids.push(r.uuid);
     } catch (e) {
       out.needAction++;
       await heldStmt(db, { ...h, status: "needs_action", note: `ما اتصدرش: ${(e as Error).message}`, checkedAt: now() }).run();
     }
+  }
+  // لو الإرسال المباشر متظبط: الإيصالات اللي اتصدرت دلوقتي بتتبعت للمصلحة على طول (عشان مهلة الـ24 ساعة)
+  if (issuedUuids.length && posConfigured(env as PosEnv)) {
+    try { out.sent = (await submitToEta(env, issuedUuids)).accepted; }
+    catch (e) { console.error("auto submit after held issue failed", e); }
   }
   return out;
 }
@@ -458,6 +467,139 @@ app.get("/zips/:name", async c => {
 app.post("/zips/:name/return", async c => {
   const r = await c.env.DB.prepare(`UPDATE receipts SET exported_zip = '', exported_at = '' WHERE exported_zip = ?`).bind(c.req.param("name")).run();
   return c.json({ returned: r.meta.changes });
+});
+
+// ===================== الرفع المباشر للمصلحة (نقطة بيع) =====================
+// بديل الـZIP: الإيصالات بتتبعت بالـAPI بالترتيب، وبنتابع حالة كل إيصال (Valid / Invalid) لحد ما يخلص.
+// إيصال اتبعت مباشرة بيتعلّم exported_zip = 'api:<submission>' عشان ما يدخلش ZIP بعد كده.
+
+/** دفعات أصغر من ملفات الـZIP: المصلحة ما بتقولش الحد بالظبط، فبنبعت 100 إيصال أو 1 ميجا في المرة. */
+const API_LIMITS = { ...defaultLimits, maxReceiptsPerFile: 100, maxFileBytes: 1024 * 1024 };
+
+interface EtaRow { uuid: string; status: EtaReceiptStatus; submission_uuid: string; long_id: string; errors: string; submitted_at: string; checked_at: string }
+const etaRowStmt = (db: D1Database, r: Omit<EtaRow, "errors"> & { errors: string[] }) =>
+  db.prepare(`INSERT INTO receipt_eta (uuid, status, submission_uuid, long_id, errors, submitted_at, checked_at) VALUES (?, ?, ?, ?, ?, ?, ?)
+    ON CONFLICT(uuid) DO UPDATE SET status = excluded.status, submission_uuid = excluded.submission_uuid, long_id = excluded.long_id,
+      errors = excluded.errors, submitted_at = excluded.submitted_at, checked_at = excluded.checked_at`)
+    .bind(r.uuid, r.status, r.submission_uuid, r.long_id, JSON.stringify(r.errors), r.submitted_at, r.checked_at);
+
+/**
+ * الإيصالات اللي تتبعت بالترتيب: لسه ما دخلتش ZIP ولا اتبعتت.
+ * uuids = إيصالات معينة البائع اختارها تتبعت تاني (المرفوضة أو Invalid)، حتى لو كانت اتبعتت قبل كده بالـAPI.
+ */
+async function toSubmit(db: D1Database, uuids?: string[]): Promise<(ReceiptRecord & { seq: number })[]> {
+  const all = await receiptsInOrder(db);
+  const { results } = await db.prepare(`SELECT uuid, status FROM receipt_eta`).all<{ uuid: string; status: string }>();
+  const st = new Map(results.map(r => [r.uuid, r.status]));
+  return all.filter(r => {
+    const s = st.get(r.uuid) ?? "";
+    if (uuids) return uuids.includes(r.uuid) && (r.exportedZip === "" || r.exportedZip.startsWith("api:")) && ["", "rejected", "invalid"].includes(s);
+    // اللي اترفض قبل كده ما بيتبعتش تاني لوحده (هيترفض بنفس السبب): «ابعته تاني» على الإيصال، أو ZIP
+    return r.exportedZip === "" && s === "";
+  });
+}
+
+app.get("/eta/submit/status", async c => {
+  const db = c.env.DB;
+  const [pending, counts] = await Promise.all([
+    toSubmit(db),
+    db.prepare(`SELECT status, COUNT(*) AS n FROM receipt_eta GROUP BY status`).all<{ status: string; n: number }>(),
+  ]);
+  return c.json({
+    configured: posConfigured(c.env as PosEnv),
+    serial: (await getSettings(db)).deviceSerialNumber,
+    pending: pending.length,
+    late: pending.filter(r => tooLate(r.dateTimeIssuedUtc)).length,
+    counts: Object.fromEntries(counts.results.map(r => [r.status, r.n])),
+  });
+});
+
+/** بيبعت الإيصالات بالترتيب على دفعات. أول دفعة تفشل بالكامل بتوقف الباقي (عشان سلسلة previousUUID). */
+async function submitToEta(env: Env, uuids?: string[]): Promise<{ sent: number; accepted: number; rejected: number; stopped: string | null }> {
+  const db = env.DB;
+  const settings = await getSettings(db);
+  const receipts = await toSubmit(db, uuids);
+  const out = { sent: 0, accepted: 0, rejected: 0, stopped: null as string | null };
+  const now = () => new Date().toISOString().replace(/\.\d{3}Z$/, "Z");
+  for (const file of splitIntoFiles(receipts, API_LIMITS)) {
+    const r = await posSend(env as PosEnv, settings.deviceSerialNumber, "POST", "/api/v1/receiptsubmissions", file.json);
+    out.sent += file.receipts.length;
+    if (r.status === 202 || r.status === 200) {
+      const res = parseSubmitResponse(r.body);
+      const at = now();
+      const stmts: D1PreparedStatement[] = [];
+      for (const a of res.accepted) {
+        stmts.push(etaRowStmt(db, { uuid: a.uuid, status: "submitted", submission_uuid: res.submissionUuid, long_id: a.longId, errors: [], submitted_at: at, checked_at: "" }));
+        stmts.push(db.prepare(`UPDATE receipts SET exported_zip = ?, exported_at = ? WHERE uuid = ?`).bind(`api:${res.submissionUuid}`, at, a.uuid));
+      }
+      for (const x of res.rejected)
+        stmts.push(etaRowStmt(db, { uuid: x.uuid, status: "rejected", submission_uuid: res.submissionUuid, long_id: "", errors: x.errors.length ? x.errors : ["المصلحة رفضته من غير سبب"], submitted_at: at, checked_at: at }));
+      await batchAll(db, stmts);
+      out.accepted += res.accepted.length; out.rejected += res.rejected.length;
+      continue;
+    }
+    if (r.status === 422) {
+      out.stopped = `نفس الإيصالات اتبعتت من أقل من 10 دقايق${r.retryAfter ? `، استنى ${r.retryAfter} ثانية` : ""} ودوس «حدّث الحالة»`;
+      break;
+    }
+    let lines: string[] = [];
+    try { lines = errorLines(JSON.parse(r.body)?.error ?? JSON.parse(r.body)); } catch { lines = [r.body.slice(0, 300)]; }
+    const why = r.status === 403 ? "المصلحة رفضت إن نقطة البيع دي تبعت إيصالات الرقم الضريبي ده (IncorrectSubmitter)" : `${r.status}: ${lines.join("، ") || "من غير تفاصيل"}`;
+    const at = now();
+    await batchAll(db, file.receipts.map(x => etaRowStmt(db, { uuid: x.uuid, status: "rejected", submission_uuid: "", long_id: "", errors: [why], submitted_at: at, checked_at: at })));
+    out.rejected += file.receipts.length;
+    out.stopped = why;
+    break;
+  }
+  return out;
+}
+
+/** بيتابع الإيصالات اللي حالتها «اتبعتت» لحد ما المصلحة تقول Valid أو Invalid. */
+async function checkSubmissions(env: Env): Promise<{ checked: number; valid: number; invalid: number; waiting: number }> {
+  const db = env.DB;
+  await ensureSchema(db);
+  const { results } = await db.prepare(`SELECT DISTINCT submission_uuid FROM receipt_eta WHERE status = 'submitted' AND submission_uuid <> ''`).all<{ submission_uuid: string }>();
+  const out = { checked: 0, valid: 0, invalid: 0, waiting: 0 };
+  if (!results.length || !posConfigured(env as PosEnv)) return out;
+  const serial = (await getSettings(db)).deviceSerialNumber;
+  const at = new Date().toISOString();
+  for (const { submission_uuid: sub } of results) {
+    for (let page = 1; page <= 20; page++) {
+      const r = await posSend(env as PosEnv, serial, "GET", `/api/v1/receiptsubmissions/${encodeURIComponent(sub)}/details?PageNo=${page}&PageSize=100`);
+      if (r.status !== 200) break;   // لسه ما اتسجلتش (404) أو غلط مؤقت: المرة الجاية
+      const d = parseSubmissionDetails(r.body);
+      const stmts = d.receipts.map(x => {
+        out.checked++;
+        if (x.status === "valid") out.valid++; else if (x.status === "invalid") out.invalid++; else out.waiting++;
+        return db.prepare(`UPDATE receipt_eta SET status = ?, long_id = CASE WHEN ? <> '' THEN ? ELSE long_id END, errors = ?, checked_at = ? WHERE uuid = ?`)
+          .bind(x.status, x.longId, x.longId, JSON.stringify(x.status === "invalid" ? (x.errors.length ? x.errors : d.errors) : []), at, x.uuid);
+      });
+      await batchAll(db, stmts);
+      if (page >= d.totalPages) break;
+    }
+  }
+  return out;
+}
+
+app.post("/eta/submit", async c => {
+  if (!posConfigured(c.env as PosEnv)) throw bad(new PosNotConfigured().message);
+  const db = c.env.DB;
+  const b = await c.req.json<{ uuids?: string[] }>().catch(() => ({} as { uuids?: string[] }));
+  // إرسال واحد بس في نفس الوقت (دوستين أو تابين ما يبعتوش نفس الإيصالات مرتين). القفل بيخلص لوحده بعد دقيقتين.
+  const now = Date.now();
+  const lock = await db.prepare(`INSERT INTO portal (key, json) VALUES ('eta_submit_lock', ?1) ON CONFLICT(key) DO UPDATE SET json = ?1
+    WHERE CAST(json_extract(portal.json, '$.at') AS INTEGER) < ?2 RETURNING key`).bind(JSON.stringify({ at: now }), now - 120_000).all();
+  if (!lock.results.length) throw bad("فيه إرسال شغال دلوقتي. استنى شوية ودوس «حدّث الحالة».", 409);
+  try {
+    return c.json(await submitToEta(c.env, Array.isArray(b.uuids) ? b.uuids.map(String) : undefined));
+  } finally {
+    await db.prepare(`UPDATE portal SET json = '{"at":0}' WHERE key = 'eta_submit_lock'`).run();
+  }
+});
+
+app.post("/eta/submit/check", async c => {
+  if (!posConfigured(c.env as PosEnv)) throw bad(new PosNotConfigured().message);
+  return c.json(await checkSubmissions(c.env));
 });
 
 // ===================== الـAPI الرسمي بتاع المصلحة (حساب ERP) =====================
@@ -660,5 +802,7 @@ export default {
   // كل نص ساعة: لو فيه إيصالات مستنية أكواد، بنشوف المصلحة وافقت ولا لأ ونصدر اللي جاهز
   async scheduled(_e: ScheduledController, env: Env, ctx: ExecutionContext) {
     ctx.waitUntil(processHeld(env).then(r => { if (r.error) console.error(r.error); else if (r.checked) console.log("held receipts", r); }));
+    // ومتابعة الإيصالات اللي اتبعتت مباشرة لحد ما المصلحة تقول Valid أو Invalid
+    ctx.waitUntil(checkSubmissions(env).then(r => { if (r.checked) console.log("eta submissions", r); }).catch(e => console.error("eta submissions", e)));
   },
 } satisfies ExportedHandler<Env>;

@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
 import { api, localTime, type ReceiptStats } from "./api";
+import { EtaSubmit } from "./EtaSubmit";
 
 export function ZipsPage({ version, onChanged }: { version: number; onChanged: () => void }) {
   const [zips, setZips] = useState<{ name: string; receipts: number; exportedAt: string }[]>([]);
@@ -36,8 +37,9 @@ export function ZipsPage({ version, onChanged }: { version: number; onChanged: (
 
   return (
     <>
+      <EtaSubmit version={version} onChanged={() => { void load(); onChanged(); }} />
       <div className="card">
-        <h2 style={{ marginTop: 0 }}>1. اعمل ملف ZIP</h2>
+        <h2 style={{ marginTop: 0 }}>أو: 1. اعمل ملف ZIP</h2>
         <p>{stats ? (stats.pending === 0 ? "كل الإيصالات اتحطت في ZIP قبل كده." : `${stats.pending} إيصال مستنيين يتحطوا في ZIP (أقدمهم ${localTime(stats.oldestPending ?? "")}).`) : "…"}</p>
         <p className="note">كل ملف JSON جواه لحد 500 إيصال ومش أكبر من 2.5 ميجا، وكل ZIP لحد 100 ملف ومش أكبر من 25 ميجا، زي حدود صفحة Upload Receipts.</p>
         <button className="primary" onClick={make} disabled={busy || !stats?.pending}>اعمل ZIP بالإيصالات الجديدة</button>
@@ -47,7 +49,7 @@ export function ZipsPage({ version, onChanged }: { version: number; onChanged: (
 
       <div className="card">
         <h2 style={{ marginTop: 0 }}>2. نزّل الملف وارفعه على البوابة</h2>
-        <p className="note">افتح البوابة، وروح Receipts ثم Upload Receipts، وارفع الملف. الرفع من التطبيق نفسه جاي في المرحلة الجاية.</p>
+        <p className="note">افتح البوابة، وروح Receipts ثم Upload Receipts، وارفع الملف. أو ابعتهم مباشرة من «إرسال للمصلحة» فوق.</p>
         <table>
           <thead><tr><th>الملف</th><th className="num">إيصالات</th><th>اتعمل</th><th></th></tr></thead>
           <tbody>
