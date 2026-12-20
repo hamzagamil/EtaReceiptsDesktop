@@ -103,6 +103,23 @@ export function NewReceiptPage({ items, rin, settingsProblems, onIssued, onItems
     finally { setBusy(false); issuing.current = false; }
   };
 
+  /** الأصناف اللي مستنية كود من المصلحة: الإيصال يتحفظ ويتصدر لوحده لما الأكواد تتقبل. */
+  const hold = async () => {
+    if (issuing.current) return;
+    issuing.current = true;
+    setBusy(true); setMsg(""); setErr("");
+    try {
+      const h = await api.holdReceipt({
+        lines: lines.map(l => ({ itemId: l.itemId, quantity: l.quantity, unitPrice: l.price || null, discount: l.discount || null })),
+        buyer: { name: buyerName, mobileNumber: buyerMobile }, paymentMethod: payment, savePrices,
+      });
+      setMsg(`اتحفظ الإيصال (${show(h.totalAmount)} ج) لحد ما المصلحة توافق على الأكواد. بيتفحص كل نص ساعة، وأول ما الأكواد تتقبل بيتصدر لوحده ويروح لقايمة الـZIP. تقدر تتابعه في صفحة الإيصالات.`);
+      clear();
+      onIssued();
+    } catch (e) { setErr((e as Error).message); }
+    finally { setBusy(false); issuing.current = false; }
+  };
+
   const picked = pickId ? byId.get(pickId) : undefined;
 
   // أصناف في الإيصال من غير كود معتمد باسم البائع (مثلاً جت من فاتورة شراء بكود EGS بتاع المورد)
@@ -170,6 +187,10 @@ export function NewReceiptPage({ items, rin, settingsProblems, onIssued, onItems
           </div>
           <div className="row">
             <button className="primary" onClick={issue} disabled={busy || lines.length === 0 || calc.missing > 0 || !!calc.error || settingsProblems.length > 0 || needCode.length > 0}>إصدار الإيصال</button>
+            {needCode.length > 0 && (
+              <button onClick={hold} disabled={busy || lines.length === 0 || calc.missing > 0 || !!calc.error || settingsProblems.length > 0}
+                title="للأصناف اللي طلبت لها كود EGS ولسه المصلحة ما وافقتش">احفظه لحد ما الأكواد تتقبل</button>
+            )}
             <button onClick={clear} disabled={busy}>فضّي</button>
           </div>
           {msg && <p className="ok">{msg}</p>}

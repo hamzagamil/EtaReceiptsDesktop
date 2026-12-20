@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import { show } from "../core/money";
 import { api, localTime, type Receipt, type ReceiptStats } from "./api";
+import { HeldReceipts } from "./HeldReceipts";
 
 export function ReceiptsPage({ version }: { version: number }) {
   const [rows, setRows] = useState<Receipt[]>([]);
@@ -42,6 +43,8 @@ export function ReceiptsPage({ version }: { version: number }) {
   if (sel?.documentJson) { try { pretty = JSON.stringify(JSON.parse(sel.documentJson), null, 2); } catch { pretty = sel.documentJson; } }
 
   return (
+    <>
+    <HeldReceipts version={version} onIssued={() => void load()} />
     <div className="split" style={{ gridTemplateColumns: "1fr 1fr" }}>
       <div className="card">
         <p className="note">{stats ? `${stats.total} إيصال، منهم ${stats.pending} لسه ما اتحطوش في ZIP.` : ""}</p>
@@ -79,5 +82,6 @@ export function ReceiptsPage({ version }: { version: number }) {
         ) : <p className="note">اختار إيصال عشان تشوف المستند.</p>}
       </div>
     </div>
+    </>
   );
 }

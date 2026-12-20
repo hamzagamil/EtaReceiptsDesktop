@@ -3,7 +3,7 @@ import { defaultSettings, type AppSettings, type CatalogItem } from "../src/core
 import type { ReceiptRecord } from "../src/core/model";
 import type { ReceivedInvoice } from "../src/core/portal";
 
-const SCHEMA_VERSION = 3;
+const SCHEMA_VERSION = 4;
 
 const SCHEMA: string[] = [
   `CREATE TABLE IF NOT EXISTS meta (key TEXT PRIMARY KEY, value TEXT NOT NULL)`,
@@ -41,6 +41,9 @@ const SCHEMA: string[] = [
      updated_at TEXT NOT NULL)`,
   `CREATE INDEX IF NOT EXISTS received_pending ON received (has_lines, status)`,
   `CREATE TABLE IF NOT EXISTS sync (key TEXT PRIMARY KEY, json TEXT NOT NULL)`,
+  // v4: إيصالات مستنية أكواد EGS (src/core/held.ts)
+  `CREATE TABLE IF NOT EXISTS held_receipts (id TEXT PRIMARY KEY, created_at TEXT NOT NULL, status TEXT NOT NULL, json TEXT NOT NULL)`,
+  `CREATE INDEX IF NOT EXISTS held_status ON held_receipts (status, created_at)`,
 ];
 
 let ready: Promise<void> | null = null;

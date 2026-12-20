@@ -1,4 +1,4 @@
-import { bindings, defineConfig } from "cf/config";
+import { bindings, defineConfig, triggers } from "cf/config";
 
 export default defineConfig(ctx => ({
 	worker: {
@@ -11,6 +11,8 @@ export default defineConfig(ctx => ({
 		workersDev: true,
 		previewUrls: false,
 		assets: { notFoundHandling: "single-page-application" },
+		// كل نص ساعة: الإيصالات المستنية أكواد EGS (لو فيه) بتتفحص وبتتصدر لما الأكواد تتقبل (worker/index.ts: scheduled)
+		triggers: [triggers.scheduled({ schedule: "*/30 * * * *" })],
 		env: {
 			// الإعدادات والأصناف والإيصالات. الجداول بتتعمل لوحدها أول مرة (worker/db.ts).
 			DB: bindings.d1({ name: "eta-receipts" }),

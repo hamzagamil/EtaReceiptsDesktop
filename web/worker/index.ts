@@ -1,10 +1,13 @@
 // الـWorker: الـAPI بتاع التطبيق. الصفحات (React) بتتخدم من نفس الـWorker كـstatic assets.
 import { Hono } from "hono";
 import { HTTPException } from "hono/http-exception";
-import { combineItems, defaultSettings, fixForeignCodes, isOwnCode, itemProblems, newItem, settingsProblems, toLine, type AppSettings, type CatalogItem } from "../src/core/catalog";
+import { combineItems, defaultSettings, fixForeignCodes, isOwnCode, itemProblems, newItem, newItemId, settingsProblems, toLine, type AppSettings, type CatalogItem } from "../src/core/catalog";
+import { checkHeld, heldNote, needsAction, type HeldReceipt, type HeldStatus } from "../src/core/held";
+import { calculate } from "../src/core/eta";
+import type { ReceiptRecord } from "../src/core/model";
 import { checkChain, importReceipt, issueReceipt, nextPreviousUuid } from "../src/core/book";
 import { buildZips } from "../src/core/packager";
-import { parseNumber } from "../src/core/money";
+import { parseNumber, ZERO } from "../src/core/money";
 import { PaymentMethods } from "../src/core/model";
 import { computeStock } from "../src/core/portal";
 import { AccessDenied, requireAccess } from "./access";
@@ -233,25 +236,15 @@ interface IssueBody {
   savePrices?: boolean;
 }
 
-app.post("/receipts", async c => {
-  const db = c.env.DB;
-  const body = await c.req.json<IssueBody>();
+/** بيصدر إيصال (السلسلة، الرقم، التخزين) من سطور جاهزة. بيرمي bad() لأي غلط. */
+async function issueNow(db: D1Database, body: IssueBody): Promise<ReceiptRecord> {
   if (!Array.isArray(body.lines) || body.lines.length === 0) throw bad("الإيصال فاضي");
   const payment = body.paymentMethod === PaymentMethods.Visa ? PaymentMethods.Visa : PaymentMethods.Cash;
   const [settings, last] = await Promise.all([getSettings(db), lastReceiptUuid(db)]);
 
   const priceUpdates: CatalogItem[] = [];
   const lines = await Promise.all(body.lines.map(async (l, n) => {
-    const item = await getItem(db, String(l.itemId));
-    if (!item) throw bad(`السطر ${n + 1}: الصنف مش موجود`);
-    const q = parseNumber(String(l.quantity));
-    if (!q || q.lte(0)) throw bad(`السطر ${n + 1}: الكمية مش صحيحة`);
-    const price = l.unitPrice == null || l.unitPrice === "" ? null : parseNumber(String(l.unitPrice));
-    if (l.unitPrice && (!price || price.lt(0))) throw bad(`السطر ${n + 1}: السعر مش صحيح`);
-    const discount = l.discount ? parseNumber(String(l.discount)) : null;
-    if (l.discount && (!discount || discount.lt(0))) throw bad(`السطر ${n + 1}: الخصم مش صحيح`);
-    const unitPrice = price ?? parseNumber(item.unitPrice)!;
-    if (unitPrice.lte(0)) throw bad(`السطر ${n + 1}: "${item.name}" من غير سعر`);
+    const { item, q, price, discount, unitPrice } = await readLine(db, l, n);
     if (body.savePrices && price && !price.eq(item.unitPrice)) priceUpdates.push({ ...item, unitPrice: price.toFixed() });
     try { return toLine(item, q, discount ?? 0, settings.rin, unitPrice); }
     catch (e) { throw bad((e as Error).message); }
@@ -272,7 +265,139 @@ app.post("/receipts", async c => {
     if (/UNIQUE/i.test(String(e))) throw bad("فيه إيصال تاني اتصدر في نفس اللحظة. جرّب تاني.", 409);
     throw e;
   }
-  return c.json(issued.record, 201);
+  return issued.record;
+}
+
+/** سطر من الطلب: الصنف والكمية والسعر والخصم بعد التحقق. */
+async function readLine(db: D1Database, l: IssueBody["lines"][number], n: number) {
+  const item = await getItem(db, String(l.itemId));
+  if (!item) throw bad(`السطر ${n + 1}: الصنف مش موجود`);
+  const q = parseNumber(String(l.quantity));
+  if (!q || q.lte(0)) throw bad(`السطر ${n + 1}: الكمية مش صحيحة`);
+  const price = l.unitPrice == null || l.unitPrice === "" ? null : parseNumber(String(l.unitPrice));
+  if (l.unitPrice && (!price || price.lt(0))) throw bad(`السطر ${n + 1}: السعر مش صحيح`);
+  const discount = l.discount ? parseNumber(String(l.discount)) : null;
+  if (l.discount && (!discount || discount.lt(0))) throw bad(`السطر ${n + 1}: الخصم مش صحيح`);
+  const unitPrice = price ?? parseNumber(item.unitPrice)!;
+  if (unitPrice.lte(0)) throw bad(`السطر ${n + 1}: "${item.name}" من غير سعر`);
+  return { item, q, price, discount, unitPrice };
+}
+
+app.post("/receipts", async c => c.json(await issueNow(c.env.DB, await c.req.json<IssueBody>()), 201));
+
+// ===================== إيصالات مستنية أكواد =====================
+// البيعة بتتسجل، والإيصال بيتصدر لوحده أول ما كل أصنافه ياخدوا أكواد معتمدة (src/core/held.ts).
+
+const heldStmt = (db: D1Database, h: HeldReceipt) =>
+  db.prepare(`INSERT INTO held_receipts (id, created_at, status, json) VALUES (?, ?, ?, ?)
+    ON CONFLICT(id) DO UPDATE SET status = excluded.status, json = excluded.json`).bind(h.id, h.createdAt, h.status, JSON.stringify(h));
+
+async function listHeld(db: D1Database, statuses: HeldStatus[]): Promise<HeldReceipt[]> {
+  const { results } = await db.prepare(`SELECT json FROM held_receipts WHERE status IN (${statuses.map(() => "?").join(",")}) ORDER BY created_at`)
+    .bind(...statuses).all<{ json: string }>();
+  return results.map(r => JSON.parse(r.json) as HeldReceipt);
+}
+
+app.post("/receipts/hold", async c => {
+  const db = c.env.DB;
+  const body = await c.req.json<IssueBody>();
+  if (!Array.isArray(body.lines) || body.lines.length === 0) throw bad("الإيصال فاضي");
+  const [settings, state] = await Promise.all([getSettings(db), codeState(db)]);
+  const read = await Promise.all(body.lines.map((l, n) => readLine(db, l, n)));
+  const priceUpdates = body.savePrices ? read.filter(r => r.price && !r.price.eq(r.item.unitPrice)).map(r => ({ ...r.item, unitPrice: r.price!.toFixed() })) : [];
+  const held: HeldReceipt = {
+    id: newItemId() + newItemId(), createdAt: new Date().toISOString(),
+    lines: read.map(r => ({ itemId: r.item.id, quantity: r.q.toFixed(), unitPrice: r.unitPrice.toFixed(), discount: r.discount ? r.discount.toFixed() : null })),
+    names: read.map(r => r.item.name),
+    buyer: { name: body.buyer?.name?.trim() || null, mobileNumber: body.buyer?.mobileNumber?.trim() || null },
+    paymentMethod: body.paymentMethod === PaymentMethods.Visa ? PaymentMethods.Visa : PaymentMethods.Cash,
+    totalAmount: "0", status: "waiting", note: "", checkedAt: "", receiptUuid: "", receiptNumber: "", issuedAt: "",
+  };
+  const items = await listItems(db);
+  const check = checkHeld(held, items, settings.rin, state.pending, state.rejected);
+  if (check.ready) throw bad("كل الأصناف ليها أكواد معتمدة: اصدر الإيصال على طول");
+  if (needsAction(check))
+    throw bad(check.noRequest.length && !check.rejected.length && !check.missing.length
+      ? `اطلب كود EGS الأول لـ${check.noRequest.map(r => `«${r.name}»`).join("، ")} (أو اربطه بصنف بكودك المعتمد)، وبعدين احفظ الإيصال`
+      : heldNote(check));
+  try {
+    held.totalAmount = calculate(read.map(r => ({
+      description: r.item.name, internalCode: r.item.internalCode || r.item.id, itemType: r.item.itemType, itemCode: r.item.itemCode, unitType: r.item.unitType,
+      quantity: r.q, unitPrice: r.unitPrice, discountAmount: r.discount ?? ZERO, taxes: r.item.taxes,
+    }))).totalAmount.toFixed();
+  } catch (e) { throw bad((e as Error).message); }
+  held.note = heldNote(check);
+  await batchAll(db, [heldStmt(db, held), ...priceUpdates.map(i => saveItemStmt(db, i))]);
+  return c.json(held, 201);
+});
+
+/**
+ * بيشوف الإيصالات المستنية: لو فيه أي واحد، بيسأل المصلحة عن حالة طلبات الأكواد (وبيربط الأكواد المعتمدة بالأصناف)،
+ * وكل إيصال أصنافه كلها خدت أكواد بيتصدر (بالترتيب، بوقت دلوقتي). كود اترفض أو صنف من غير طلب = محتاج البائع.
+ */
+async function processHeld(env: Env): Promise<{ checked: number; issued: string[]; needAction: number; error?: string }> {
+  const db = env.DB;
+  await ensureSchema(db);
+  const waiting = await listHeld(db, ["waiting"]);
+  if (waiting.length === 0) return { checked: 0, issued: [], needAction: 0 };
+  let state: CodeState;
+  try { state = await refreshCodeRequests(env); }
+  catch (e) { return { checked: 0, issued: [], needAction: 0, error: `ما قدرتش أسأل المصلحة عن الأكواد: ${(e as Error).message}` }; }
+  const [items, settings] = await Promise.all([listItems(db), getSettings(db)]);
+  const out = { checked: waiting.length, issued: [] as string[], needAction: 0 };
+  const now = () => new Date().toISOString();
+  for (const h of waiting) {
+    const check = checkHeld(h, items, settings.rin, state.pending, state.rejected);
+    if (!check.ready) {
+      const st: HeldStatus = needsAction(check) ? "needs_action" : "waiting";
+      if (st === "needs_action") out.needAction++;
+      await heldStmt(db, { ...h, status: st, note: heldNote(check), checkedAt: now() }).run();
+      continue;
+    }
+    // بنحجز الإيصال الأول عشان الفحص اليدوي والتلقائي ما يصدروهوش مرتين
+    const claim = await db.prepare(`UPDATE held_receipts SET status = 'issuing' WHERE id = ? AND status = 'waiting'`).bind(h.id).run();
+    if (!claim.meta.changes) continue;
+    try {
+      const r = await issueNow(db, { lines: h.lines, buyer: { name: h.buyer.name ?? "", mobileNumber: h.buyer.mobileNumber ?? "" }, paymentMethod: h.paymentMethod });
+      await heldStmt(db, { ...h, status: "issued", note: "", checkedAt: now(), receiptUuid: r.uuid, receiptNumber: r.receiptNumber, issuedAt: r.dateTimeIssuedUtc }).run();
+      out.issued.push(r.receiptNumber);
+    } catch (e) {
+      out.needAction++;
+      await heldStmt(db, { ...h, status: "needs_action", note: `ما اتصدرش: ${(e as Error).message}`, checkedAt: now() }).run();
+    }
+  }
+  return out;
+}
+
+app.get("/receipts/held", async c => {
+  const db = c.env.DB;
+  const open = await listHeld(db, ["waiting", "issuing", "needs_action"]);
+  const { results } = await db.prepare(`SELECT json FROM held_receipts WHERE status = 'issued' ORDER BY created_at DESC LIMIT 20`).all<{ json: string }>();
+  return c.json({ open, issued: results.map(r => JSON.parse(r.json) as HeldReceipt) });
+});
+
+app.post("/receipts/held/check", async c => {
+  const r = await processHeld(c.env);
+  if (r.error) throw bad(r.error);
+  return c.json(r);
+});
+
+/** بعد ما البائع يصلّح (كود جديد، ربط بصنف): الإيصال يرجع يستنى ويتفحص على طول. */
+app.post("/receipts/held/:id/retry", async c => {
+  const db = c.env.DB;
+  const r = await db.prepare(`UPDATE held_receipts SET status = 'waiting', json = json_set(json, '$.status', 'waiting') WHERE id = ? AND status = 'needs_action'`)
+    .bind(c.req.param("id")).run();
+  if (!r.meta.changes) throw bad("الإيصال ده مش واقف", 409);
+  const p = await processHeld(c.env);
+  if (p.error) throw bad(p.error);
+  return c.json(p);
+});
+
+app.post("/receipts/held/:id/cancel", async c => {
+  const r = await c.env.DB.prepare(`UPDATE held_receipts SET status = 'cancelled', json = json_set(json, '$.status', 'cancelled') WHERE id = ? AND status IN ('waiting', 'needs_action')`)
+    .bind(c.req.param("id")).run();
+  if (!r.meta.changes) throw bad("الإيصال ده اتصدر أو اتلغى قبل كده", 409);
+  return c.json({ ok: true });
 });
 
 app.get("/receipts", async c => {
@@ -530,4 +655,10 @@ app.post("/import/received", async c => {
   return c.json(await importReceived(c.env.DB, chunk(b.invoices, 100, "الفواتير المستلمة")));
 });
 
-export default app;
+export default {
+  fetch: app.fetch,
+  // كل نص ساعة: لو فيه إيصالات مستنية أكواد، بنشوف المصلحة وافقت ولا لأ ونصدر اللي جاهز
+  async scheduled(_e: ScheduledController, env: Env, ctx: ExecutionContext) {
+    ctx.waitUntil(processHeld(env).then(r => { if (r.error) console.error(r.error); else if (r.checked) console.log("held receipts", r); }));
+  },
+} satisfies ExportedHandler<Env>;

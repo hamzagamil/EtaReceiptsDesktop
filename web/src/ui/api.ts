@@ -1,3 +1,4 @@
+import type { HeldReceipt } from "../core/held";
 import type { CodeRequest, EgsRequestInput, GpcCode } from "../core/codes";
 // نداءات الـAPI. أي رد فيه error بيتحول لـException برسالته.
 import type { AppSettings, CatalogItem } from "../core/catalog";
@@ -63,6 +64,15 @@ export const api = {
     lines: { itemId: string; quantity: string; unitPrice?: string | null; discount?: string | null }[];
     buyer: { name?: string; mobileNumber?: string }; paymentMethod: string; savePrices: boolean;
   }) => call<ReceiptRecord>("POST", "/receipts", body),
+  /** إيصال مستني أكواد EGS: بيتصدر لوحده لما المصلحة توافق على الأكواد. */
+  holdReceipt: (body: {
+    lines: { itemId: string; quantity: string; unitPrice?: string | null; discount?: string | null }[];
+    buyer: { name?: string; mobileNumber?: string }; paymentMethod: string; savePrices: boolean;
+  }) => call<HeldReceipt>("POST", "/receipts/hold", body),
+  heldReceipts: () => call<{ open: HeldReceipt[]; issued: HeldReceipt[] }>("GET", "/receipts/held"),
+  checkHeld: () => call<{ checked: number; issued: string[]; needAction: number }>("POST", "/receipts/held/check"),
+  retryHeld: (id: string) => call<{ checked: number; issued: string[]; needAction: number }>("POST", `/receipts/held/${encodeURIComponent(id)}/retry`),
+  cancelHeld: (id: string) => call<{ ok: true }>("POST", `/receipts/held/${encodeURIComponent(id)}/cancel`),
   receipts: (before?: number) => call<{ receipts: Receipt[]; stats: ReceiptStats }>("GET", "/receipts" + (before ? `?before=${before}` : "")),
   receipt: (uuid: string) => call<Receipt>("GET", `/receipts/${encodeURIComponent(uuid)}`),
   checkChain: () => call<{ count: number; problems: string[] }>("GET", "/receipts/check-chain"),
