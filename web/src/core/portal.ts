@@ -300,6 +300,42 @@ export function mergeIntoCatalog(items: CatalogItem[], invoices: readonly Receiv
   return { added, updated };
 }
 
+/**
+ * فك ربط كود مورد من صنف: الكود بيتشال من أكواد الموردين بتاعة الصنف (واسم صنف المورد من الأسماء الصوتية)،
+ * وصنف المورد بيرجع لوحده من غير كود (البائع يختار كوده أو يطلبه)، باسمه وآخر سعر شراء من فواتير المورد.
+ * بعد كده فواتير المورد بتتربط بالصنف الراجع ده، مش بالصنف القديم. null لو الكود مش مربوط بالصنف ده.
+ */
+export function unlinkSupplierCode(item: CatalogItem, key: string, invoices: readonly ReceivedInvoice[], items: readonly CatalogItem[] = []):
+  { item: CatalogItem; restored: CatalogItem } | null {
+  const codes = supplierCodeList(item);
+  if (!codes.includes(key)) return null;
+  const at = key.indexOf(":");
+  const type = key.slice(0, at), code = key.slice(at + 1);
+  const lines = invoices.filter(i => isValidDoc(i) && i.hasLines)
+    .sort((a, b) => (a.dateTimeIssued < b.dateTimeIssued ? 1 : a.dateTimeIssued > b.dateTimeIssued ? -1 : 0))
+    .flatMap(inv => inv.lines.filter(l => isGoods(l) && lineKey(l) === key).map(l => ({ inv, l })));
+  const last = lines[0]?.l;
+  const bought = lines.find(x => quantitySign(x.inv) === 1 && D(x.l.unitCostEgp).gt(0));
+  const name = last?.description.trim() || code;
+  // باركود المورد ينفع يفضل كود الصنف الراجع (GS1 أرقام)، إلا لو صنف تاني واخده
+  const keepCode = type === "GS1" && /^\d+$/.test(code) && !items.some(i => i.id !== item.id && i.itemType === "GS1" && i.itemCode.trim() === code);
+  const restored = newItem({
+    name,
+    itemType: type === "GS1" || type === "EGS" ? type : "EGS",
+    itemCode: keepCode ? code : "",
+    internalCode: last?.internalCode || "",
+    unitType: last?.unitType || item.unitType,
+    unitPrice: "0", taxes: [], supplierCodes: key,
+    lastCost: bought?.l.unitCostEgp ?? "0", lastCostDate: bought?.inv.dateTimeIssued ?? "",
+  });
+  const aliases = item.voiceAliases.split(/[,،]/).map(x => x.trim()).filter(Boolean);
+  const drop = new Set([name, ...lines.map(x => x.l.description.trim())].filter(Boolean));
+  return {
+    item: { ...item, supplierCodes: codes.filter(c => c !== key).join(","), voiceAliases: aliases.filter(a => !drop.has(a)).join("، ") },
+    restored,
+  };
+}
+
 export interface StockRow { item: CatalogItem | null; key: string; name: string; received: Decimal; sold: Decimal; remaining: Decimal; }
 
 /** المخزون: المستلم (Valid، والمرتجعات بالسالب) ناقص المباع في الإيصالات اللي اتصدرت. */

@@ -12,7 +12,7 @@ import { apiUrl, EtaAuthFailed, EtaNotConfigured, etaConfigured, etaGet, etaPost
 import { applyApprovals, egsRequestBody, egsRequestProblems, etaError, parseCodeRequests, parseGpc, usedParents, type CodeRequest, type EgsRequestInput } from "../src/core/codes";
 import { ImportRefused, importItems, importReceived, importReceipts, importState } from "./importer";
 import { cancelJob, getJob, startJob, stepJob } from "./sync";
-import { findItem, isGoods, isValidDoc, mergeCodes, quantitySign } from "../src/core/portal";
+import { findItem, isGoods, isValidDoc, mergeCodes, quantitySign, unlinkSupplierCode } from "../src/core/portal";
 import {
   listReceived, batchAll, ensureSchema, getItem, getReceipt, getSettings, insertReceiptStmt, lastReceiptUuid, listItems, listReceipts, listZips,
   receiptNumberUsed, receiptStats, receiptsInOrder, saveItemStmt, saveSettingsStmt, insertNewItemStmt,
@@ -203,6 +203,18 @@ app.post("/items/:id/merge-into/:target", async c => {
   const merged = combineItems(into, [{ ...from, supplierCodes: [from.supplierCodes, fromKey].filter(Boolean).join(",") }], true);
   await batchAll(db, [db.prepare(`DELETE FROM items WHERE id = ?`).bind(from.id), saveItemStmt(db, merged)]);
   return c.json(merged);
+});
+
+// فك ربط كود مورد: الكود بيتشال من الصنف وصنف المورد بيرجع لوحده من غير كود
+app.post("/items/:id/unlink", async c => {
+  const db = c.env.DB;
+  const { code } = await c.req.json<{ code?: string }>();
+  const [item, received, items] = await Promise.all([getItem(db, c.req.param("id")), listReceived(db), listItems(db)]);
+  if (!item) throw bad("الصنف مش موجود", 404);
+  const r = unlinkSupplierCode(item, String(code ?? ""), received, items);
+  if (!r) throw bad("الكود ده مش مربوط بالصنف ده");
+  await batchAll(db, [saveItemStmt(db, r.item), saveItemStmt(db, r.restored)]);
+  return c.json(r);
 });
 
 app.delete("/items/:id", async c => {

@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useState } from "react";
 import { Defaults } from "../core/model";
 import { show, parseNumber, strip } from "../core/money";
-import { isOwnCode, type CatalogItem } from "../core/catalog";
+import { isOwnCode, supplierCodeList, type CatalogItem } from "../core/catalog";
 import { CodeRequests, EgsRequest } from "./EgsRequest";
 import { api, matches } from "./api";
 
@@ -54,6 +54,18 @@ export function ItemsPage({ items, rin, sold, remaining, reload }: { items: Cata
     setBusy(true);
     try { await api.deleteItem(f.id); await reload(); setF(emptyForm); setMsg("اتمسح الصنف."); }
     catch (e) { setErr((e as Error).message); }
+    finally { setBusy(false); }
+  };
+
+  const unlink = async (it: CatalogItem, code: string) => {
+    if (!confirm(`تفك ربط كود المورد ${code} من "${it.name}"؟\nصنف المورد هيرجع صنف لوحده من غير كود، وفواتيره الجاية هتتربط بيه هو مش بالصنف ده. الإيصالات اللي اتصدرت مش هتتأثر.`)) return;
+    setBusy(true); setMsg(""); setErr("");
+    try {
+      const r = await api.unlinkItem(it.id, code);
+      await reload();
+      setF(fm => ({ ...fm, voiceAliases: r.item.voiceAliases }));
+      setMsg(`اتفك الربط. "${r.restored.name}" رجع صنف لوحده${r.restored.itemCode ? "" : " من غير كود (مكتوب جنبه «من غير كود»)"}، ولو عايز تربطه بصنف تاني اربطه من شاشة الإيصال.`);
+    } catch (e) { setErr((e as Error).message); }
     finally { setBusy(false); }
   };
 
@@ -114,6 +126,22 @@ export function ItemsPage({ items, rin, sold, remaining, reload }: { items: Cata
           {f.id && (() => {
             const it = items.find(i => i.id === f.id);
             return it && parseNumber(it.lastCost)?.gt(0) ? <p className="note">آخر سعر شراء: {show(it.lastCost)} ج{it.lastCostDate ? ` (${it.lastCostDate.slice(0, 10)})` : ""}</p> : null;
+          })()}
+          {f.id && (() => {
+            const it = items.find(i => i.id === f.id);
+            const codes = it ? supplierCodeList(it) : [];
+            if (!it || codes.length === 0) return null;
+            return (
+              <div className="note">
+                أكواد موردين مربوطة بالصنف ده (فواتيرهم بتتسجل عليه):
+                {codes.map(code => (
+                  <div key={code} className="row">
+                    <span className="ltr">{code}</span>
+                    <button onClick={() => void unlink(it, code)} disabled={busy}>فك الربط</button>
+                  </div>
+                ))}
+              </div>
+            );
           })()}
         </div>
         <div className="row" style={{ marginTop: ".8rem" }}>
