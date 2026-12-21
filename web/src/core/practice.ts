@@ -2,6 +2,7 @@
 // ⚠️ دي مش إيصالات: ما لهاش رقم إيصال ولا UUID ولا previousUUID ولا سيريال، وبتتحفظ في جدول لوحدها
 // (practice_receipts) اللي لا الإرسال للمصلحة ولا الـZIP ولا السلسلة ولا المخزون بيقروه.
 // ومفيش أي كود بيحوّلها لإيصال حقيقي، ومش المفروض يتعمل.
+// الاستثناء الوحيد: ملف للبيئة التجريبية بتاعة المصلحة (src/core/practiceEta.ts)، ببيانات وجهاز وأرقام وسلسلة لوحدهم.
 import type { CatalogItem } from "./catalog";
 import type { TaxRule } from "./model";
 import { calculate } from "./eta";
@@ -37,6 +38,8 @@ export interface PracticeReceipt {
   totalAmount: string;
   /** علامة ثابتة: تجريبي. */
   practice: true;
+  /** مستند البيئة التجريبية للمصلحة (preprod)، لو اتعمل. */
+  preprod?: import("./practiceEta").PreprodDoc;
 }
 
 export interface StockForPractice { item: CatalogItem; remaining: Decimal }

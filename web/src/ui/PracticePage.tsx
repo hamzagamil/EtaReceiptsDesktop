@@ -2,6 +2,7 @@
 import { useEffect, useRef, useState } from "react";
 import { show, strip } from "../core/money";
 import type { PracticeConfig, PracticeReceipt } from "../core/practice";
+import type { PreprodProfile } from "../core/practiceEta";
 import { localTime } from "./api";
 
 interface Data { config: PracticeConfig; days: { day: string; count: number; total: number }[]; day: string; receipts: PracticeReceipt[] }
@@ -64,7 +65,7 @@ export function PracticePage() {
     <>
       <p className="box-warn">
         تجريبي بس: الإيصالات دي للتمرين، مش بتتبعت للمصلحة، وما لهاش رقم إيصال ولا UUID، وما بتأثرش على سلسلة الإيصالات ولا المخزون،
-        وما بتتحولش لإيصال حقيقي. البيع الحقيقي بيتسجل من «إيصال جديد».
+        وما بتتحولش لإيصال حقيقي. البيع الحقيقي بيتسجل من «إيصال جديد». (ملف البيئة التجريبية تحت ليه أرقام وسلسلة لوحدهم.)
       </p>
 
       <div className="card">
@@ -99,7 +100,7 @@ export function PracticePage() {
             <tbody>
               {data.receipts.map((p, i) => (
                 <tr key={p.id}>
-                  <td className="note">تجريبي {i + 1}</td>
+                  <td className="note">تجريبي {i + 1}{p.preprod && <div className="ltr">{p.preprod.number}</div>}</td>
                   <td>{p.lines.map(l => <div key={l.itemId}>{strip(l.quantity)} × {l.name} <span className="note">({show(l.unitPrice)}{l.taxes.length ? " + ضريبة" : ""})</span></div>)}</td>
                   <td className="num">{show(p.totalAmount)}</td>
                   <td className="ltr note">{localTime(p.createdAt)}</td>
@@ -111,6 +112,84 @@ export function PracticePage() {
           </table>
         </div>
       </div>
+      {data.day && data.receipts.length > 0 && <Preprod day={data.day} onDone={() => void load(data.day)} />}
     </>
+  );
+}
+
+const FIELDS: [keyof PreprodProfile, string][] = [
+  ["rin", "رقم التسجيل (RIN)"], ["companyTradeName", "الاسم التجاري"], ["branchCode", "كود الفرع"], ["activityCode", "كود النشاط"],
+  ["deviceSerialNumber", "سيريال جهاز البيئة التجريبية"], ["governate", "المحافظة"], ["regionCity", "المدينة/المنطقة"], ["street", "الشارع"],
+  ["buildingNumber", "رقم المبنى"], ["postalCode", "الرقم البريدي"], ["receiptPrefix", "بادئة الرقم"], ["nextReceiptNumber", "الرقم الجاي"],
+  ["lastUuid", "UUID آخر إيصال تجريبي (فاضي لأول مرة)"],
+];
+
+/** ملف بصيغة مستند المصلحة للبيئة التجريبية (preprod) بس: بيانات وجهاز وأرقام وسلسلة لوحدهم. */
+function Preprod({ day, onDone }: { day: string; onDone: () => void }) {
+  const [p, setP] = useState<PreprodProfile | null>(null);
+  const [problems, setProblems] = useState<string[]>([]);
+  const [open, setOpen] = useState(false);
+  const [err, setErr] = useState("");
+  const [busy, setBusy] = useState(false);
+  const going = useRef(false);
+
+  useEffect(() => {
+    call<{ profile: PreprodProfile; problems: string[] }>("GET", "/practice/preprod")
+      .then(r => { setP(r.profile); setProblems(r.problems); setOpen(r.problems.length > 0); }).catch(e => setErr((e as Error).message));
+  }, []);
+
+  const save = async () => {
+    if (!p) return;
+    setBusy(true); setErr("");
+    try { const r = await call<{ profile: PreprodProfile; problems: string[] }>("PUT", "/practice/preprod", p); setP(r.profile); setProblems(r.problems); }
+    catch (e) { setErr((e as Error).message); } finally { setBusy(false); }
+  };
+
+  const download = async () => {
+    if (going.current) return;
+    going.current = true; setBusy(true); setErr("");
+    try {
+      const r = await fetch(`/api/practice/preprod/export?day=${day}`, { method: "POST" });
+      const text = await r.text();
+      if (!r.ok) throw new Error((JSON.parse(text) as { error?: string }).error ?? `الخادم رد بـ${r.status}`);
+      const url = URL.createObjectURL(new Blob([text], { type: "application/json" }));
+      const a = document.createElement("a");
+      a.href = url; a.download = `preprod-${day}.json`;
+      a.click();
+      setTimeout(() => URL.revokeObjectURL(url), 1000);
+      onDone();
+      const again = await call<{ profile: PreprodProfile; problems: string[] }>("GET", "/practice/preprod");
+      setP(again.profile);
+    } catch (e) { setErr((e as Error).message); }
+    finally { going.current = false; setBusy(false); }
+  };
+
+  if (!p) return err ? <div className="card"><span className="warn">{err}</span></div> : null;
+  return (
+    <div className="card">
+      <h2 style={{ marginTop: 0 }}>ملف البيئة التجريبية للمصلحة (preprod)</h2>
+      <p className="note">
+        بصيغة مستند الإيصال (v1.2)، للرفع على البيئة التجريبية بس. ليه بيانات بائع لوحده، وسيريال جهاز البيئة التجريبية
+        (لازم يختلف عن جهازك الحقيقي)، وبادئة أرقام وسلسلة UUID لوحدهم. الإيصالات الحقيقية وسلستها ما بتتلمسش.
+        الإيصال التجريبي بياخد رقمه أول مرة يتنزل، والتنزيل التاني لنفس اليوم بيطلع نفس الملف.
+      </p>
+      <div className="row">
+        <button onClick={() => setOpen(!open)}>{open ? "اقفل البيانات" : "بيانات البيئة التجريبية"}</button>
+        <button className="primary" onClick={download} disabled={busy || problems.length > 0}>نزّل ملف {day} للبيئة التجريبية</button>
+      </div>
+      {problems.length > 0 && <p className="warn">ناقص: {problems.join("، ")}</p>}
+      {open && (
+        <div className="row" style={{ flexWrap: "wrap", marginTop: ".6rem" }}>
+          {FIELDS.map(([k, label]) => (
+            <label key={k}>{label}
+              <input className="ltr" type={k === "nextReceiptNumber" ? "number" : "text"} value={String(p[k])}
+                onChange={e => setP({ ...p, [k]: k === "nextReceiptNumber" ? Number(e.target.value) : e.target.value })} />
+            </label>
+          ))}
+          <button onClick={save} disabled={busy}>حفظ</button>
+        </div>
+      )}
+      {err && <p className="warn">{err}</p>}
+    </div>
   );
 }

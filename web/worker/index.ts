@@ -19,6 +19,7 @@ import { apiUrl, EtaAuthFailed, EtaNotConfigured, etaConfigured, etaGet, etaPost
 import { applyApprovals, egsNumber, egsRequestBody, egsRequestProblems, etaError, nextEgsNumber, parseCodeRequests, parseGpc, suggestEgsRequest, usedEgsCodes, usedParents, type CodeRequest, type EgsRequestInput } from "../src/core/codes";
 import { ImportRefused, importItems, importReceived, importReceipts, importState } from "./importer";
 import { dailyPractice, generatePracticeNow, getPracticeConfig, practiceDays, practiceOfDay, savePracticeConfig } from "./practice";
+import { buildPreprod, cleanPreprodProfile, defaultPreprodProfile, preprodFile, preprodProblems, type PreprodProfile } from "../src/core/practiceEta";
 import { cancelJob, getJob, startJob, stepJob } from "./sync";
 import { callbackInfo, fetchNewDocs } from "./callback";
 import { checkSubmissions } from "./check";
@@ -1088,6 +1089,48 @@ app.post("/practice/generate", async c => {
   const made = await generatePracticeNow(c.env.DB, await getPracticeConfig(c.env.DB));
   return c.json({ made: made.length, day: made[0]?.day ?? null });
 });
+// ملف البيئة التجريبية للمصلحة (preprod): src/core/practiceEta.ts. الإيصالات الحقيقية ما بتتلمسش.
+async function preprodProfile(db: D1Database): Promise<{ profile: PreprodProfile; raw: string | null }> {
+  const [row, settings] = await Promise.all([db.prepare(`SELECT json FROM sync WHERE key = 'practice_preprod'`).first<{ json: string }>(), getSettings(db)]);
+  const base = defaultPreprodProfile(settings);
+  return { profile: row ? cleanPreprodProfile(JSON.parse(row.json) as Partial<PreprodProfile>, base) : base, raw: row?.json ?? null };
+}
+app.get("/practice/preprod", async c => {
+  const { profile } = await preprodProfile(c.env.DB);
+  return c.json({ profile, problems: preprodProblems(profile, await getSettings(c.env.DB)) });
+});
+app.put("/practice/preprod", async c => {
+  const db = c.env.DB;
+  const { profile: cur } = await preprodProfile(db);
+  const profile = cleanPreprodProfile(await c.req.json<Partial<PreprodProfile>>(), cur);
+  await db.prepare(`INSERT INTO sync (key, json) VALUES ('practice_preprod', ?) ON CONFLICT(key) DO UPDATE SET json = excluded.json`).bind(JSON.stringify(profile)).run();
+  return c.json({ profile, problems: preprodProblems(profile, await getSettings(db)) });
+});
+/** ملف اليوم للبيئة التجريبية: الإيصالات اللي لسه مالهاش مستند بتاخد أرقام من عدّاد البيئة التجريبية. */
+app.post("/practice/preprod/export", async c => {
+  const db = c.env.DB;
+  const day = c.req.query("day") ?? "";
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(day)) throw bad("حدد اليوم");
+  const [{ profile, raw }, settings, receipts] = await Promise.all([preprodProfile(db), getSettings(db), practiceOfDay(db, day)]);
+  const problems = preprodProblems(profile, settings);
+  if (problems.length) throw bad("كمّل بيانات البيئة التجريبية الأول: " + problems.join("، "));
+  if (!receipts.length) throw bad("مفيش إيصالات تجريبية في اليوم ده");
+  const todo = receipts.filter(r => !r.preprod);
+  if (todo.length) {
+    const items = new Map((await listItems(db)).map(i => [i.id, i]));
+    const { built, profile: next } = await buildPreprod(profile, todo, items);
+    // العدّاد بيتحجز الأول: لو تنزيلين في نفس الوقت، التاني بيرفض بدل ما الأرقام تتكرر
+    const claim = raw === null
+      ? await db.prepare(`INSERT INTO sync (key, json) VALUES ('practice_preprod', ?) ON CONFLICT(key) DO NOTHING`).bind(JSON.stringify(next)).run()
+      : await db.prepare(`UPDATE sync SET json = ? WHERE key = 'practice_preprod' AND json = ?`).bind(JSON.stringify(next), raw).run();
+    if (!claim.meta.changes) throw bad("فيه تنزيل تاني شغال: جرّب تاني", 409);
+    const docs = new Map(built.map(b => [b.id, b.doc]));
+    await batchAll(db, todo.map(r => db.prepare(`UPDATE practice_receipts SET json = ? WHERE id = ?`).bind(JSON.stringify({ ...r, preprod: docs.get(r.id) }), r.id)));
+    for (const r of todo) r.preprod = docs.get(r.id);
+  }
+  return c.body(preprodFile(receipts.map(r => r.preprod!)), 200, { "content-type": "application/json; charset=utf-8" });
+});
+
 app.delete("/practice/:id", async c => {
   await c.env.DB.prepare(`DELETE FROM practice_receipts WHERE id = ?`).bind(c.req.param("id")).run();
   return c.json({ ok: true });
