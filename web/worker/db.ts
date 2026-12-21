@@ -3,7 +3,7 @@ import { defaultSettings, type AppSettings, type CatalogItem } from "../src/core
 import type { ReceiptRecord } from "../src/core/model";
 import type { ReceivedInvoice } from "../src/core/portal";
 
-const SCHEMA_VERSION = 8;
+const SCHEMA_VERSION = 9;
 
 const SCHEMA: string[] = [
   `CREATE TABLE IF NOT EXISTS meta (key TEXT PRIMARY KEY, value TEXT NOT NULL)`,
@@ -89,6 +89,9 @@ export function ensureSchema(db: D1Database): Promise<void> {
     if (row && Number(row.value) >= SCHEMA_VERSION) return;
     await db.batch(SCHEMA.map(s => db.prepare(s)));
     // v3: كود الصنف ما يتكررش (نفس النوع والكود). لو فيه تكرار قديم بيفشل، والتطبيق بيكمّل من غير القيد لحد ما يتنضف.
+    // v9: إيصالات من برّه السلسلة (ZIP من جهاز أو مصدر تاني): in_chain = 0، وإيصالات التطبيق ما بتتربطش بيها
+    try { await db.prepare(`ALTER TABLE receipts ADD COLUMN in_chain INTEGER NOT NULL DEFAULT 1`).run(); }
+    catch (e) { if (!/duplicate column/i.test(String(e))) throw e; }
     try { await db.prepare(`CREATE UNIQUE INDEX IF NOT EXISTS items_code_unique ON items (item_type, item_code) WHERE item_code <> ''`).run(); }
     catch (e) { console.error("items_code_unique not created (duplicate item codes exist):", e); }
     await db.prepare(`INSERT INTO meta (key, value) VALUES ('schema', ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value`).bind(String(SCHEMA_VERSION)).run();
@@ -180,8 +183,9 @@ export async function receiptsInOrder(db: D1Database, filter: { zip?: string; pe
   return (await q.all<ReceiptRow>()).results.map(toRecord);
 }
 
+/** آخر إيصال في سلسلة التطبيق (الإيصالات اللي اترفعت من برّه السلسلة مش منها). */
 export async function lastReceiptUuid(db: D1Database): Promise<string | null> {
-  const r = await db.prepare(`SELECT uuid FROM receipts ORDER BY seq DESC LIMIT 1`).first<{ uuid: string }>();
+  const r = await db.prepare(`SELECT uuid FROM receipts WHERE in_chain = 1 ORDER BY seq DESC LIMIT 1`).first<{ uuid: string }>();
   return r?.uuid ?? null;
 }
 

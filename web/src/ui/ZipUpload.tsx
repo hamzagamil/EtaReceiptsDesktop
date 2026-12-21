@@ -33,9 +33,9 @@ export function ZipUpload({ onChanged }: { onChanged: () => void }) {
     try {
       const now = new Date().toISOString().replace(/\.\d{3}Z$/, "Z");
       const rs = read.receipts.map(r => alreadySent ? { ...r, exportedZip: read.name, exportedAtUtc: now } : r);
-      // دفعات بالترتيب: السيرفر بيتأكد إن كل دفعة بتكمّل آخر إيصال
+      // دفعات: الإيصالات دي من برّه سلسلة التطبيق (مش لازم تكمّل آخر إيصال)
       for (let i = 0; i < rs.length; i += 100) {
-        const r = await post<{ added: number; skipped: number }>("/import/receipts", { receipts: rs.slice(i, i + 100) });
+        const r = await post<{ added: number; skipped: number }>("/import/receipts", { receipts: rs.slice(i, i + 100), outside: true });
         added += r.added; skipped += r.skipped;
       }
       setMsg(`اتضاف ${added} إيصال${skipped ? `، و${skipped} كانوا موجودين` : ""}. ` +
@@ -52,8 +52,8 @@ export function ZipUpload({ onChanged }: { onChanged: () => void }) {
       <h2 style={{ marginTop: 0 }}>ارفع ZIP إيصالات</h2>
       <p className="note">
         لإيصالات بيع حقيقية اتعملت برّه التطبيق (الديسكتوب أو تطبيق المصلحة): ZIP فيه ملفات JSON، أو ملف JSON لوحده.
-        الإيصالات بتدخل الدفتر والمخزون، وبتتبعت للمصلحة زي أي إيصال. لازم تكون برقم تسجيلك، والـUUID مطابق،
-        وأول إيصال يكمّل آخر إيصال في السلسلة. الإيصالات التجريبية (وملف البيئة التجريبية) بتترفض.
+        الإيصالات بتدخل الدفتر والمخزون، وبتتبعت للمصلحة زي أي إيصال. لازم تكون برقم تسجيلك، والـUUID مطابق، ورقمها مش مستخدم.
+        مش لازم تكمّل آخر إيصال ولا تكمّل بعض، وإيصالات التطبيق بتكمّل سلستها هي. الإيصالات التجريبية (وملف البيئة التجريبية) بتترفض.
       </p>
       <div className="row">
         <input type="file" accept=".zip,.json" onChange={e => void pick(e.target.files?.[0])} disabled={busy} />

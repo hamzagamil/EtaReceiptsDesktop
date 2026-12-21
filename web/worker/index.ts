@@ -468,8 +468,13 @@ app.get("/receipts", async c => {
 });
 
 app.get("/receipts/check-chain", async c => {
-  const all = await receiptsInOrder(c.env.DB);
-  return c.json({ count: all.length, problems: await checkChain(all) });
+  const [all, out] = await Promise.all([receiptsInOrder(c.env.DB), c.env.DB.prepare(`SELECT uuid FROM receipts WHERE in_chain = 0`).all<{ uuid: string }>()]);
+  // الإيصالات اللي اترفعت من برّه السلسلة: بنتأكد من الـUUID بتاعها بس
+  const outside = new Set(out.results.map(r => r.uuid));
+  const chain = all.filter(r => !outside.has(r.uuid));
+  const problems = [...await checkChain(chain)];
+  for (const r of all.filter(r => outside.has(r.uuid))) problems.push(...await checkChain([r]));
+  return c.json({ count: all.length, problems });
 });
 
 app.get("/receipts/:uuid", async c => {
@@ -1065,8 +1070,8 @@ app.post("/import/items", async c => {
   return c.json(await importItems(c.env.DB, chunk(b.items, 300, "الأصناف"), !!b.overwrite));
 });
 app.post("/import/receipts", async c => {
-  const b = await c.req.json<{ receipts?: unknown }>();
-  return c.json(await importReceipts(c.env.DB, chunk(b.receipts, 100, "الإيصالات")));
+  const b = await c.req.json<{ receipts?: unknown; outside?: boolean }>();
+  return c.json(await importReceipts(c.env.DB, chunk(b.receipts, 100, "الإيصالات"), !!b.outside));
 });
 app.post("/import/received", async c => {
   const b = await c.req.json<{ invoices?: unknown }>();

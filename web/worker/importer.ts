@@ -61,7 +61,11 @@ export async function importItems(db: D1Database, incoming: CatalogItem[], overw
  * الإيصالات بترتيبها. بيتأكد من كل UUID ومن السلسلة، وبيرفض الدفعة كلها لو فيه مشكلة (ولا إيصال منها بيتحفظ).
  * ExportedZip بيتحفظ زي ما هو، عشان اللي اترفع من الديسكتوب ما يترفعش تاني.
  */
-export async function importReceipts(db: D1Database, incoming: ReceiptRecord[]) {
+/**
+ * outside: إيصالات من برّه سلسلة التطبيق (رفع ZIP): مش لازم تكمّل آخر إيصال ولا تكمّل بعض،
+ * وبتتعلّم in_chain = 0 فإيصالات التطبيق الجاية ما بتتربطش بيها. باقي الفحوصات زي ما هي.
+ */
+export async function importReceipts(db: D1Database, incoming: ReceiptRecord[], outside = false) {
   if (incoming.length === 0) return { added: 0, skipped: 0 };
   const uuids = incoming.map(r => s(r.uuid));
   const present = new Set<string>();
@@ -99,7 +103,7 @@ export async function importReceipts(db: D1Database, incoming: ReceiptRecord[]) 
   // السلسلة: أول إيصال جديد لازم يكمّل آخر إيصال في الويب، وكل واحد بعده يكمّل اللي قبله
   const last = await lastReceiptUuid(db);
   let prev = last;
-  for (const r of fresh) {
+  for (const r of outside ? [] : fresh) {
     const p = s(r.previousUuid);
     if (p && prev && p !== prev) {
       throw new ImportRefused(last && r === fresh[0]
@@ -111,9 +115,9 @@ export async function importReceipts(db: D1Database, incoming: ReceiptRecord[]) 
 
   await batchAll(db, fresh.flatMap(r => {
     const stmt = insertReceiptStmt(db, { ...r, totalAmount: s(r.totalAmount), summary: s(r.summary), lineCount: Number(r.lineCount) || 0 });
-    return r.exportedZip
-      ? [stmt, db.prepare(`UPDATE receipts SET exported_zip = ?, exported_at = ? WHERE uuid = ?`).bind(s(r.exportedZip), s(r.exportedAtUtc), r.uuid)]
-      : [stmt];
+    return [stmt,
+      ...(r.exportedZip ? [db.prepare(`UPDATE receipts SET exported_zip = ?, exported_at = ? WHERE uuid = ?`).bind(s(r.exportedZip), s(r.exportedAtUtc), r.uuid)] : []),
+      ...(outside ? [db.prepare(`UPDATE receipts SET in_chain = 0 WHERE uuid = ?`).bind(r.uuid)] : [])];
   }));
   return { added: fresh.length, skipped: incoming.length - fresh.length };
 }

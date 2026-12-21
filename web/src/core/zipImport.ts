@@ -1,6 +1,6 @@
 // رفع ZIP إيصالات (زي ملفات الرفع على البوابة): كل ملف JSON فيه {"receipts":[...]} أو مستند واحد أو rawDocument.
 // بيطلع إيصالات بترتيب السلسلة (كل واحد بعد اللي previousUUID بتاعه بيشاور عليه)، والسيرفر بيتأكد من كل حاجة تاني
-// (UUID، السلسلة، رقم تسجيل البائع، والإيصالات التجريبية بتترفض: worker/importer.ts).
+// (UUID، رقم الإيصال، رقم تسجيل البائع، والإيصالات التجريبية بتترفض: worker/importer.ts). مش لازم تكمّل سلسلة التطبيق.
 import { unzipSync, strFromU8 } from "fflate";
 import { JArr, JNum, JObj, JStr, parseJson, writeJson } from "./json";
 import type { ReceiptRecord } from "./model";
