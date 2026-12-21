@@ -120,7 +120,7 @@ export function PracticePage() {
 const FIELDS: [keyof PreprodProfile, string][] = [
   ["rin", "رقم التسجيل (RIN)"], ["companyTradeName", "الاسم التجاري"], ["branchCode", "كود الفرع"], ["activityCode", "كود النشاط"],
   ["deviceSerialNumber", "سيريال الجهاز"], ["governate", "المحافظة"], ["regionCity", "المدينة/المنطقة"], ["street", "الشارع"],
-  ["buildingNumber", "رقم المبنى"], ["postalCode", "الرقم البريدي"], ["receiptPrefix", "بادئة الرقم"], ["nextReceiptNumber", "الرقم الجاي"],
+  ["buildingNumber", "رقم المبنى"], ["postalCode", "الرقم البريدي"], ["receiptPrefix", "بادئة الرقم (فاضية = من غير)"], ["nextReceiptNumber", "الرقم الجاي"],
   ["lastUuid", "UUID آخر إيصال تجريبي (فاضي لأول مرة)"],
 ];
 
@@ -170,7 +170,7 @@ function Preprod({ day, onDone }: { day: string; onDone: () => void }) {
       <h2 style={{ marginTop: 0 }}>ملف البيئة التجريبية للمصلحة (preprod)</h2>
       <p className="note">
         بصيغة مستند الإيصال (v1.2)، للرفع على البيئة التجريبية بس، مش على المنظومة الحقيقية. ليه بيانات بائع لوحده
-        (بتبدأ زي الحقيقية)، وبادئة أرقام (لازم تختلف عن إيصالاتك) وسلسلة UUID لوحدهم. الإيصالات الحقيقية وسلستها ما بتتلمسش.
+        (بتبدأ زي الحقيقية)، وأرقام (من غير بادئة، أو بادئة غير بادئة إيصالاتك) وسلسلة UUID لوحدهم. الإيصالات الحقيقية وسلستها ما بتتلمسش.
         الإيصال التجريبي بياخد رقمه أول مرة يتنزل، والتنزيل التاني لنفس اليوم بيطلع نفس الملف.
       </p>
       <div className="row">

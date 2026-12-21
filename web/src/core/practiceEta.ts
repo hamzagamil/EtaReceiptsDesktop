@@ -20,10 +20,10 @@ export type PreprodProfile = Pick<AppSettings, typeof sellerKeys[number] | "next
 /** المستند اللي اتعمل للإيصال التجريبي (بيتحفظ معاه، فالتنزيل التاني بيطلع نفس الملف). */
 export interface PreprodDoc { number: string; uuid: string; issued: string; json: string }
 
-/** البداية: نفس بيانات البائع (والسيريال)، وبادئة PRAC-. */
+/** البداية: نفس بيانات البائع (والسيريال)، من غير بادئة (الأرقام 000001، 000002...). */
 export function defaultPreprodProfile(s: AppSettings): PreprodProfile {
   const p = Object.fromEntries(sellerKeys.map(k => [k, s[k]])) as Pick<AppSettings, typeof sellerKeys[number]>;
-  return { ...p, receiptPrefix: "PRAC-", nextReceiptNumber: 1, lastUuid: "" };
+  return { ...p, receiptPrefix: "", nextReceiptNumber: 1, lastUuid: "" };
 }
 
 export function cleanPreprodProfile(v: Partial<PreprodProfile>, base: PreprodProfile): PreprodProfile {
@@ -38,7 +38,8 @@ const asSettings = (p: PreprodProfile): AppSettings => ({ ...defaultSettings(), 
 
 /** اللي ناقص أو غلط. production: إعداداتك الحقيقية (عشان أرقام البيئة التجريبية ما تتلخبطش مع أرقام إيصالاتك). */
 export function preprodProblems(p: PreprodProfile, production: AppSettings): string[] {
-  const out = settingsProblems(asSettings(p));
+  // البادئة ممكن تبقى فاضية هنا (في الإيصالات الحقيقية لازم)
+  const out = settingsProblems({ ...asSettings(p), receiptPrefix: p.receiptPrefix.trim() || "-" });
   if (p.receiptPrefix.trim() === production.receiptPrefix.trim())
     out.push("بادئة الرقم لازم تختلف عن بادئة إيصالاتك الحقيقية");
   return out;

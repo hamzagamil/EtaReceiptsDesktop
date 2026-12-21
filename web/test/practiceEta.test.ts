@@ -24,14 +24,15 @@ describe("ملف البيئة التجريبية (preprod)", () => {
   it("نفس بيانات البائع والسيريال ينفعوا، بس البادئة لازم تختلف عن الحقيقية", () => {
     const p = defaultPreprodProfile(prod);
     expect(p.deviceSerialNumber).toBe("REAL-1");
-    expect(p.receiptPrefix).toBe("PRAC-");
-    expect(preprodProblems(p, prod)).toEqual([]);
+    expect(p.receiptPrefix).toBe("");
+    expect(preprodProblems(p, prod)).toEqual([]);                       // من غير بادئة ينفع
+    expect(preprodProblems(p, { ...prod, receiptPrefix: "" }).some(x => x.includes("بادئة"))).toBe(true);
     expect(preprodProblems({ ...p, receiptPrefix: "D-" }, prod).some(x => x.includes("بادئة"))).toBe(true);
     expect(preprodProblems({ ...p, deviceSerialNumber: "" }, prod).some(x => x.includes("سيريال"))).toBe(true);
   });
 
   it("مستندات بأرقام وسلسلة البيئة التجريبية، والـUUID مظبوط", async () => {
-    const p = { ...defaultPreprodProfile(prod), deviceSerialNumber: "PRE-1" };
+    const p = { ...defaultPreprodProfile(prod), deviceSerialNumber: "PRE-1", receiptPrefix: "PRAC-" };
     const now = new Date("2026-12-21T12:00:00Z");
     const { built, profile } = await buildPreprod(p, [pr("x", [["a", "2", "48"]]), pr("y", [["b", "1", "100"]])], items, now);
     expect(built.map(b => b.doc.number)).toEqual(["PRAC-000001", "PRAC-000002"]);
@@ -45,6 +46,8 @@ describe("ملف البيئة التجريبية (preprod)", () => {
     expect(built[0].doc.json).not.toContain("REAL-1");
     expect(built.every(b => Date.parse(b.doc.issued) < now.getTime())).toBe(true);
     expect(built[1].doc.json).toContain('"totalAmount":114');
+    const bare = await buildPreprod({ ...p, receiptPrefix: "" }, [pr("z", [["a", "1", "48"]])], items, now);
+    expect(bare.built[0].doc.number).toBe("000001");
     const file = JSON.parse(preprodFile(built.map(b => b.doc)));
     expect(file.receipts).toHaveLength(2);
     expect(file.signatures).toEqual([]);
