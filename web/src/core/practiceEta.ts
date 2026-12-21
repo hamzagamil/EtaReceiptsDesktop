@@ -1,6 +1,6 @@
 // الإيصالات التجريبية بصيغة مستند المصلحة (Receipt v1.2)، للرفع على البيئة التجريبية بتاعة المصلحة (preprod) بس.
 // كل حاجة هنا لوحدها عن الإيصالات الحقيقية:
-//  - بيانات بائع البيئة التجريبية (profile) لوحدها، وسيريال جهازها لازم يختلف عن سيريال جهازك الحقيقي.
+//  - بيانات بائع البيئة التجريبية (profile) لوحدها (ممكن تبقى زي الحقيقية، حتى سيريال الجهاز: المصلحة بتستخدمه هناك كمان).
 //  - بادئة أرقام لوحدها (لازم تختلف عن بادئة إيصالاتك)، وعدّاد وسلسلة UUID لوحدهم.
 //  - المستند بيتحفظ جوه الإيصال التجريبي نفسه (practice_receipts)، عمره ما بيدخل جدول الإيصالات ولا الـZIP ولا الإرسال.
 import { defaultSettings, settingsProblems, toSeller, type AppSettings, type CatalogItem } from "./catalog";
@@ -20,10 +20,10 @@ export type PreprodProfile = Pick<AppSettings, typeof sellerKeys[number] | "next
 /** المستند اللي اتعمل للإيصال التجريبي (بيتحفظ معاه، فالتنزيل التاني بيطلع نفس الملف). */
 export interface PreprodDoc { number: string; uuid: string; issued: string; json: string }
 
-/** البداية: نفس بيانات البائع، من غير سيريال الجهاز (سيريال البيئة التجريبية)، وبادئة PRAC-. */
+/** البداية: نفس بيانات البائع (والسيريال)، وبادئة PRAC-. */
 export function defaultPreprodProfile(s: AppSettings): PreprodProfile {
   const p = Object.fromEntries(sellerKeys.map(k => [k, s[k]])) as Pick<AppSettings, typeof sellerKeys[number]>;
-  return { ...p, deviceSerialNumber: "", receiptPrefix: "PRAC-", nextReceiptNumber: 1, lastUuid: "" };
+  return { ...p, receiptPrefix: "PRAC-", nextReceiptNumber: 1, lastUuid: "" };
 }
 
 export function cleanPreprodProfile(v: Partial<PreprodProfile>, base: PreprodProfile): PreprodProfile {
@@ -36,11 +36,9 @@ export function cleanPreprodProfile(v: Partial<PreprodProfile>, base: PreprodPro
 
 const asSettings = (p: PreprodProfile): AppSettings => ({ ...defaultSettings(), ...p, firstPreviousUuid: p.lastUuid, chainPreviousUuid: true });
 
-/** اللي ناقص أو غلط. production: إعداداتك الحقيقية (عشان البيئة التجريبية ما تاخدش جهازك ولا أرقامك). */
+/** اللي ناقص أو غلط. production: إعداداتك الحقيقية (عشان أرقام البيئة التجريبية ما تتلخبطش مع أرقام إيصالاتك). */
 export function preprodProblems(p: PreprodProfile, production: AppSettings): string[] {
   const out = settingsProblems(asSettings(p));
-  if (p.deviceSerialNumber.trim() && p.deviceSerialNumber.trim() === production.deviceSerialNumber.trim())
-    out.push("سيريال الجهاز ده هو سيريال جهازك الحقيقي: اكتب سيريال جهاز البيئة التجريبية اللي اتسجل على preprod");
   if (p.receiptPrefix.trim() === production.receiptPrefix.trim())
     out.push("بادئة الرقم لازم تختلف عن بادئة إيصالاتك الحقيقية");
   return out;

@@ -21,14 +21,13 @@ const pr = (id: string, lines: [string, string, string][]): PracticeReceipt => (
 });
 
 describe("ملف البيئة التجريبية (preprod)", () => {
-  it("لازم سيريال جهاز وبادئة غير الحقيقيين", () => {
+  it("نفس بيانات البائع والسيريال ينفعوا، بس البادئة لازم تختلف عن الحقيقية", () => {
     const p = defaultPreprodProfile(prod);
-    expect(p.deviceSerialNumber).toBe("");
+    expect(p.deviceSerialNumber).toBe("REAL-1");
     expect(p.receiptPrefix).toBe("PRAC-");
-    expect(preprodProblems(p, prod).some(x => x.includes("سيريال"))).toBe(true);
-    expect(preprodProblems({ ...p, deviceSerialNumber: "REAL-1" }, prod).some(x => x.includes("جهازك الحقيقي"))).toBe(true);
-    expect(preprodProblems({ ...p, deviceSerialNumber: "PRE-1", receiptPrefix: "D-" }, prod).some(x => x.includes("بادئة"))).toBe(true);
-    expect(preprodProblems({ ...p, deviceSerialNumber: "PRE-1" }, prod)).toEqual([]);
+    expect(preprodProblems(p, prod)).toEqual([]);
+    expect(preprodProblems({ ...p, receiptPrefix: "D-" }, prod).some(x => x.includes("بادئة"))).toBe(true);
+    expect(preprodProblems({ ...p, deviceSerialNumber: "" }, prod).some(x => x.includes("سيريال"))).toBe(true);
   });
 
   it("مستندات بأرقام وسلسلة البيئة التجريبية، والـUUID مظبوط", async () => {
