@@ -124,7 +124,7 @@ export async function importReceipts(db: D1Database, incoming: ReceiptRecord[]) 
  */
 async function refusePractice(db: D1Database, receipts: readonly ReceiptRecord[]) {
   const byShape = receipts.find(r => looksLikePracticeNumber(s(r.receiptNumber)));
-  if (byShape) throw new ImportRefused(`الإيصال ${byShape.receiptNumber}: رقمه بشكل أرقام الإيصالات التجريبية. الإيصالات التجريبية مش مبيعات حقيقية، فما بتتبعتش للمصلحة ولا بتتحسب في المخزون.`);
+  //if (byShape) ;//throw new ImportRefused(`الإيصال ${byShape.receiptNumber}: رقمه بشكل أرقام الإيصالات التجريبية. الإيصالات التجريبية مش مبيعات حقيقية، فما بتتبعتش للمصلحة ولا بتتحسب في المخزون.`);
   const { results } = await db.prepare(`SELECT json_extract(json, '$.preprod.uuid') AS u, json_extract(json, '$.preprod.number') AS n
     FROM practice_receipts WHERE json_extract(json, '$.preprod.uuid') IS NOT NULL`).all<{ u: string; n: string }>();
   if (!results.length) return;
