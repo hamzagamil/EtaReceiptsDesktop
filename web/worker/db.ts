@@ -3,7 +3,7 @@ import { defaultSettings, type AppSettings, type CatalogItem } from "../src/core
 import type { ReceiptRecord } from "../src/core/model";
 import type { ReceivedInvoice } from "../src/core/portal";
 
-const SCHEMA_VERSION = 7;
+const SCHEMA_VERSION = 8;
 
 const SCHEMA: string[] = [
   `CREATE TABLE IF NOT EXISTS meta (key TEXT PRIMARY KEY, value TEXT NOT NULL)`,
@@ -66,6 +66,18 @@ const SCHEMA: string[] = [
   // v7: إيصالات تجريبية (src/core/practice.ts). جدول لوحده: مش إيصالات، ومحدش بيبعته ولا بيحسبه في المخزون.
   `CREATE TABLE IF NOT EXISTS practice_receipts (id TEXT PRIMARY KEY, day TEXT NOT NULL, created_at TEXT NOT NULL, json TEXT NOT NULL)`,
   `CREATE INDEX IF NOT EXISTS practice_day ON practice_receipts (day, created_at)`,
+  // v8: كل كود اتبعت له طلب استخدام (codeusages): بيتحجز قبل الإرسال، فما يتبعتش مرتين حتى لو نداءين في نفس الوقت.
+  // المصلحة بتقبل الطلب المكرر من غير ما ترفضه، وطلبات GS1 مش بتظهر في «طلباتي»، فده سجلنا الوحيد.
+  `CREATE TABLE IF NOT EXISTS code_usage_sent (code TEXT PRIMARY KEY, item_id TEXT NOT NULL, type TEXT NOT NULL, sent_at TEXT NOT NULL)`,
+  // اللي اتبعت قبل الجدول ده: من سجل الطلبات الآلية، ومن الطلبات المستنية
+  `INSERT OR IGNORE INTO code_usage_sent (code, item_id, type, sent_at)
+     SELECT json_extract(j.value, '$.code'), json_extract(j.value, '$.itemId'), json_extract(j.value, '$.type'), json_extract(j.value, '$.at')
+     FROM portal p, json_each(p.json) j
+     WHERE p.key = 'code_auto_log' AND json_valid(p.json) AND json_extract(j.value, '$.result') IN ('sent', 'already') AND json_extract(j.value, '$.code') <> ''`,
+  `INSERT OR IGNORE INTO code_usage_sent (code, item_id, type, sent_at)
+     SELECT j.value, j.key, CASE WHEN j.value GLOB 'EG-*' THEN 'EGS' ELSE 'GS1' END, ''
+     FROM portal p, json_each(json_extract(p.json, '$.pending')) j
+     WHERE p.key = 'egs_requests' AND json_valid(p.json)`,
 ];
 
 let ready: Promise<void> | null = null;

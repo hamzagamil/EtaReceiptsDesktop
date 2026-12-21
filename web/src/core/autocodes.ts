@@ -28,9 +28,21 @@ export function approvedCodes(requests: readonly CodeRequest[]): Set<string> {
   return new Set(requests.filter(r => r.status.toLowerCase() === "approved" && r.itemCode.trim()).map(r => r.itemCode.trim()));
 }
 
+// فهرس الطلبات بالكود (أول طلب لكل كود، زي find)، عشان فحص آلاف الأصناف ما ياخدش وقت
+const indexes = new WeakMap<readonly CodeRequest[], Map<string, CodeRequest>>();
+function requestFor(requests: readonly CodeRequest[], code: string): CodeRequest | undefined {
+  let m = indexes.get(requests);
+  if (!m) {
+    m = new Map();
+    for (const r of requests) { const k = r.itemCode.trim(); if (!m.has(k)) m.set(k, r); }
+    indexes.set(requests, m);
+  }
+  return m.get(code);
+}
+
 /** حالة طلب قديم لنفس الكود (من البوابة أو من هنا): مستني أو مرفوض، أو null. */
 function priorRequest(requests: readonly CodeRequest[], code: string): "waiting" | "rejected" | null {
-  const r = requests.find(x => x.itemCode.trim() === code);
+  const r = requestFor(requests, code);
   if (!r) return null;
   const s = r.status.toLowerCase();
   return s === "rejected" ? "rejected" : s === "approved" ? null : "waiting";
@@ -65,7 +77,7 @@ export function codeState(item: CatalogItem, rin: string, usable: ReadonlySet<st
   if (rejected[item.id]) {
     // كود EGS جديد اترفض (الطريقة القديمة) والصنف ليه كود مورد ما اتطلبش استخدامه: نطلب استخدام كود المورد
     const r = rejected[item.id], sup = supplierEgsOf(item, rin);
-    const retry = isOwnCode("EGS", r, rin) && !barcodeOf(item) && sup && !requests.some(x => x.itemCode.trim() === sup);
+    const retry = isOwnCode("EGS", r, rin) && !barcodeOf(item) && sup && !requestFor(requests, sup);
     if (!retry) return { state: "rejected", type: /^\d+$/.test(r) ? "GS1" : "EGS", code: r };
   }
   const bc = barcodeOf(item);

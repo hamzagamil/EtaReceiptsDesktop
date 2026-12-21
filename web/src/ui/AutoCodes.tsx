@@ -31,7 +31,7 @@ export function AutoCodes({ items, rin, onChanged }: { items: CatalogItem[]; rin
   };
   useEffect(() => { void load(day); }, [day]);
 
-  // دورة لكل الأصناف: كل نداء لحد 25 طلب، لحد ما مفيش أصناف محتاجة طلب (أو نداء ما بعتش حاجة)
+  // دورة لكل الأصناف: كل نداء لحد 10 طلبات (والنداء اللي يقع بيتعاد مرتين بعد شوية)، لحد ما مفيش أصناف محتاجة طلب (أو نداء ما بعتش حاجة)
   const runCycle = async () => {
     if (running.current) return;
     running.current = true; stop.current = false;
@@ -39,7 +39,15 @@ export function AutoCodes({ items, rin, onChanged }: { items: CatalogItem[]; rin
     let sent = 0, already = 0, failed = 0;
     try {
       for (let first = true; ; first = false) {
-        const r = await api.requestAllCodes(first);
+        let r: Awaited<ReturnType<typeof api.requestAllCodes>> | undefined;
+        for (let attempt = 0; !r; attempt++) {
+          try { r = await api.requestAllCodes(first); }
+          catch (e) {
+            if (attempt >= 2 || stop.current) throw e;
+            setCycle(c => `${c} السيرفر وقع (${(e as Error).message})، بجرّب تاني…`);
+            await new Promise(res => setTimeout(res, 5000));
+          }
+        }
         sent += r.entries.filter(x => x.result === "sent").length;
         already += r.entries.filter(x => x.result === "already").length;
         failed += r.entries.filter(x => x.result === "failed" || x.result === "needs_input").length;

@@ -99,7 +99,7 @@ export const api = {
   etaApprovals: () => call<{ receipts: { uuid: string; receiptNumber: string; issuedUtc: string; totalAmount: string; summary: string; reasons: string[] }[] }>("GET", "/eta/submit/approvals"),
   autoCodesLog: (day?: string) => call<{ day: string; entries: AutoCodeLog[] }>("GET", "/codes/auto-log" + (day ? `?day=${day}` : "")),
   autoRequestNow: () => call<{ entries: AutoCodeLog[] }>("POST", "/codes/auto-request"),
-  /** دورة طلبات الاستخدام لكل الأصناف (لحد 25 في النداء). first: يحدّث حالة الطلبات من المصلحة الأول. */
+  /** دورة طلبات الاستخدام لكل الأصناف (لحد 10 في النداء). first: يحدّث حالة الطلبات من المصلحة الأول. */
   requestAllCodes: (first: boolean) => call<{ entries: AutoCodeLog[]; remaining: number; remainingGs1: number; remainingEgs: number }>("POST", "/codes/request-all" + (first ? "?first=1" : "")),
   codesSummary: () => call<CodesSummary>("GET", "/codes/summary"),
   etaSubmitCheck: () => call<{ checked: number; valid: number; invalid: number; waiting: number }>("POST", "/eta/submit/check"),
