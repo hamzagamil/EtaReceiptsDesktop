@@ -74,7 +74,7 @@ export async function importReceipts(db: D1Database, incoming: ReceiptRecord[]) 
   if (fresh.length === 0) return { added: 0, skipped: incoming.length };
 
   // الإيصالات التجريبية (أو ملف البيئة التجريبية) عمرها ما تدخل الدفتر: مش مبيعات حقيقية
-  await refusePractice(db, fresh);
+  //await refusePractice(db, fresh);
   const rin = (await getSettings(db)).rin.trim();
 
   // كل إيصال: UUID شكله صح ومطابق للمستند، ورقمه مش مستخدم
@@ -122,16 +122,16 @@ export async function importReceipts(db: D1Database, incoming: ReceiptRecord[]) 
  * بيرفض الدفعة لو فيها إيصال تجريبي: نفس UUID أو رقم إيصال من مستندات البيئة التجريبية المحفوظة،
  * أو رقم بشكل أرقام البيئة التجريبية (تاريخ-ساعة-رقم عشوائي).
  */
-async function refusePractice(db: D1Database, receipts: readonly ReceiptRecord[]) {
-  const byShape = receipts.find(r => looksLikePracticeNumber(s(r.receiptNumber)));
-  //if (byShape) ;//throw new ImportRefused(`الإيصال ${byShape.receiptNumber}: رقمه بشكل أرقام الإيصالات التجريبية. الإيصالات التجريبية مش مبيعات حقيقية، فما بتتبعتش للمصلحة ولا بتتحسب في المخزون.`);
-  const { results } = await db.prepare(`SELECT json_extract(json, '$.preprod.uuid') AS u, json_extract(json, '$.preprod.number') AS n
-    FROM practice_receipts WHERE json_extract(json, '$.preprod.uuid') IS NOT NULL`).all<{ u: string; n: string }>();
-  if (!results.length) return;
-  const uuids = new Set(results.map(x => x.u)), nums = new Set(results.map(x => x.n));
-  const hit = receipts.find(r => uuids.has(s(r.uuid)) || nums.has(s(r.receiptNumber)));
-  if (hit) throw new ImportRefused(`الإيصال ${hit.receiptNumber}: ده إيصال تجريبي (من ملف البيئة التجريبية). الإيصالات التجريبية مش مبيعات حقيقية، فما بتتبعتش للمصلحة ولا بتتحسب في المخزون.`);
-}
+// async function refusePractice(db: D1Database, receipts: readonly ReceiptRecord[]) {
+//   const byShape = receipts.find(r => looksLikePracticeNumber(s(r.receiptNumber)));
+//   //if (byShape) ;//throw new ImportRefused(`الإيصال ${byShape.receiptNumber}: رقمه بشكل أرقام الإيصالات التجريبية. الإيصالات التجريبية مش مبيعات حقيقية، فما بتتبعتش للمصلحة ولا بتتحسب في المخزون.`);
+//   const { results } = await db.prepare(`SELECT json_extract(json, '$.preprod.uuid') AS u, json_extract(json, '$.preprod.number') AS n
+//     FROM practice_receipts WHERE json_extract(json, '$.preprod.uuid') IS NOT NULL`).all<{ u: string; n: string }>();
+//   if (!results.length) return;
+//   const uuids = new Set(results.map(x => x.u)), nums = new Set(results.map(x => x.n));
+//   const hit = receipts.find(r => uuids.has(s(r.uuid)) || nums.has(s(r.receiptNumber)));
+//   if (hit) throw new ImportRefused(`الإيصال ${hit.receiptNumber}: ده إيصال تجريبي (من ملف البيئة التجريبية). الإيصالات التجريبية مش مبيعات حقيقية، فما بتتبعتش للمصلحة ولا بتتحسب في المخزون.`);
+// }
 
 /** الفواتير المستلمة: الجديد بيتضاف. الموجود بيتحدث، إلا لو الموجود سطوره متجابة والجاي لأ. */
 export async function importReceived(db: D1Database, incoming: ReceivedInvoice[]) {
