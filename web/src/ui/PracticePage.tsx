@@ -40,6 +40,16 @@ export function PracticePage() {
     setMsg(r.made ? `اتعمل ${r.made} إيصال تجريبي.` : "مفيش أصناف ليها رصيد وسعر بيع، فما اتعملش حاجة.");
     await load(r.day ?? "");
   });
+  // ملف JSON بشكل التجريبي نفسه (مش مستند إيصال للمصلحة): من غير رقم ولا UUID، وكل إيصال عليه practice: true
+  const download = () => {
+    if (!data?.day) return;
+    const file = { practice: true, note: "إيصالات تجريبية للتدريب: مش إيصالات ومش للإرسال للمصلحة", day: data.day, receipts: data.receipts };
+    const url = URL.createObjectURL(new Blob([JSON.stringify(file, null, 2)], { type: "application/json" }));
+    const a = document.createElement("a");
+    a.href = url; a.download = `practice-${data.day}.json`;
+    a.click();
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
+  };
   const remove = (id: string) => run(async () => { await call("DELETE", `/practice/${id}`); await load(data?.day ?? ""); });
   const clearDay = () => run(async () => {
     if (!data?.day || !confirm(`تمسح كل التجريبي بتاع ${data.day}؟`)) return;
@@ -80,6 +90,7 @@ export function PracticePage() {
               {data.days.map(d => <option key={d.day} value={d.day}>{d.day} · {d.count} إيصال · {show(d.total)} ج</option>)}
             </select>
           </label>
+          {data.day && data.receipts.length > 0 && <button onClick={download}>نزّل JSON</button>}
           {data.day && <button className="danger" onClick={clearDay} disabled={busy}>امسح اليوم ده</button>}
         </div>
         <div className="list" style={{ marginTop: ".6rem" }}>
