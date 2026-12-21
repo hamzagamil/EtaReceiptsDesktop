@@ -1,4 +1,4 @@
-// إيصالات تجريبية: للتمرين بس. مفيش هنا زرار إصدار ولا إرسال، والتجريبي ما بيتحولش لإيصال حقيقي.
+// الإيصالات المولدة بتستخدم نفس مسار إصدار وإرسال إيصال جديد.
 import { useEffect, useRef, useState } from "react";
 import { show, strip } from "../core/money";
 import type { PracticeConfig, PracticeReceipt } from "../core/practice";
@@ -38,16 +38,16 @@ export function PracticePage() {
   const saveCfg = () => run(async () => { setCfg(await call<PracticeConfig>("PUT", "/practice/config", cfg)); setMsg("اتحفظ."); });
   const generate = () => run(async () => {
     const r = await call<{ made: number; day: string | null }>("POST", "/practice/generate");
-    setMsg(r.made ? `اتعمل ${r.made} إيصال تجريبي.` : "مفيش أصناف ليها رصيد وسعر بيع، فما اتعملش حاجة.");
+    setMsg(r.made ? `اتسجل ${r.made} إيصال باسم عميل عشوائي. متابعة الإصدار والإرسال من تاب الإيصالات.` : "مفيش أصناف ليها رصيد وسعر بيع، فما اتعملش حاجة.");
     await load(r.day ?? "");
   });
-  // ملف JSON بشكل التجريبي نفسه (مش مستند إيصال للمصلحة): من غير رقم ولا UUID، وكل إيصال عليه practice: true
+  // نفس مستندات الإصدار المحفوظة؛ التنزيل لا يعيد إنشاء الإيصال.
   const download = () => {
     if (!data?.day) return;
-    const file = { practice: true, note: "إيصالات تجريبية للتدريب: مش إيصالات ومش للإرسال للمصلحة", day: data.day, receipts: data.receipts };
-    const url = URL.createObjectURL(new Blob([JSON.stringify(file, null, 2)], { type: "application/json" }));
+    const json = '{"receipts":[' + data.receipts.filter(p => p.issued).map(p => p.issued!.json).join(",") + '],"signatures":[]}';
+    const url = URL.createObjectURL(new Blob([json], { type: "application/json" }));
     const a = document.createElement("a");
-    a.href = url; a.download = `practice-${data.day}.json`;
+    a.href = url; a.download = `receipts-${data.day}.json`;
     a.click();
     setTimeout(() => URL.revokeObjectURL(url), 1000);
   };
@@ -64,8 +64,8 @@ export function PracticePage() {
   return (
     <>
       <p className="box-warn">
-        تجريبي بس: الإيصالات دي للتمرين، مش بتتبعت للمصلحة، وما لهاش رقم إيصال ولا UUID، وما بتأثرش على سلسلة الإيصالات ولا المخزون،
-        وما بتتحولش لإيصال حقيقي. البيع الحقيقي بيتسجل من «إيصال جديد». (ملف البيئة التجريبية تحت ليه أرقام وسلسلة لوحدهم.)
+        التوليد الجديد بيسجل إيصالات بأسماء عملاء عربية عشوائية، بنفس مسار «إيصال جديد»، وبيأثر على الدفتر والمخزون وسلسلة الإيصالات.
+        الإرسال حسب إعداد الإرسال التلقائي وبيانات نقطة البيع، والأصناف اللي مستنية أكواد بتنتظر اعتمادها. مسح السجل هنا مش بيلغي الإيصال الصادر.
       </p>
 
       <div className="card">
@@ -91,28 +91,29 @@ export function PracticePage() {
               {data.days.map(d => <option key={d.day} value={d.day}>{d.day} · {d.count} إيصال · {show(d.total)} ج</option>)}
             </select>
           </label>
-          {data.day && data.receipts.length > 0 && <button onClick={download}>نزّل JSON</button>}
+          {data.day && data.receipts.some(p => p.issued) && <button onClick={download}>نزّل JSON الإيصالات الصادرة</button>}
           {data.day && <button className="danger" onClick={clearDay} disabled={busy}>امسح اليوم ده</button>}
         </div>
         <div className="list" style={{ marginTop: ".6rem" }}>
           <table>
-            <thead><tr><th>#</th><th>الأصناف</th><th className="num">الإجمالي</th><th>اتعمل</th><th></th></tr></thead>
+            <thead><tr><th>#</th><th>العميل</th><th>الأصناف</th><th className="num">الإجمالي</th><th>اتعمل</th><th></th></tr></thead>
             <tbody>
               {data.receipts.map((p, i) => (
                 <tr key={p.id}>
-                  <td className="note">تجريبي {i + 1}{p.preprod && <div className="ltr">{p.preprod.number}</div>}</td>
+                  <td className="note">{p.issued ? p.issued.number : p.heldId ? "مستني أكواد" : `تجريبي قديم ${i + 1}`}</td>
+                  <td>{p.buyerName || "—"}</td>
                   <td>{p.lines.map(l => <div key={l.itemId}>{strip(l.quantity)} × {l.name} <span className="note">({show(l.unitPrice)}{l.taxes.length ? " + ضريبة" : ""})</span></div>)}</td>
                   <td className="num">{show(p.totalAmount)}</td>
                   <td className="ltr note">{localTime(p.createdAt)}</td>
                   <td><button className="danger" onClick={() => remove(p.id)} disabled={busy}>مسح</button></td>
                 </tr>
               ))}
-              {data.receipts.length === 0 && <tr><td colSpan={5} className="note">مفيش إيصالات تجريبية.</td></tr>}
+              {data.receipts.length === 0 && <tr><td colSpan={6} className="note">مفيش إيصالات.</td></tr>}
             </tbody>
           </table>
         </div>
       </div>
-      {data.day && data.receipts.length > 0 && <Preprod day={data.day} onDone={() => void load(data.day)} />}
+      {data.day && data.receipts.some(p => !p.issued && !p.heldId) && <Preprod day={data.day} onDone={() => void load(data.day)} />}
     </>
   );
 }

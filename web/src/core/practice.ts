@@ -1,8 +1,5 @@
-// إيصالات تجريبية (تمرين) من أصناف الفواتير المستلمة.
-// ⚠️ دي مش إيصالات: ما لهاش رقم إيصال ولا UUID ولا previousUUID ولا سيريال، وبتتحفظ في جدول لوحدها
-// (practice_receipts) اللي لا الإرسال للمصلحة ولا الـZIP ولا السلسلة ولا المخزون بيقروه.
-// ومفيش أي كود بيحوّلها لإيصال حقيقي، ومش المفروض يتعمل.
-// الاستثناء الوحيد: ملف للبيئة التجريبية بتاعة المصلحة (src/core/practiceEta.ts)، ببيانات وجهاز وأرقام وسلسلة لوحدهم.
+// توليد سطور وأسماء للإيصالات من أصناف الفواتير المستلمة.
+// الـWorker بيصدر الناتج من نفس مسار إيصال جديد، وبيحفظ مرجع الإصدار هنا.
 import type { CatalogItem } from "./catalog";
 import type { TaxRule } from "./model";
 import { calculate } from "./eta";
@@ -36,13 +33,23 @@ export interface PracticeReceipt {
   createdAt: string;
   lines: PracticeLine[];
   totalAmount: string;
-  /** علامة ثابتة: تجريبي. */
+  /** علامة مصدر التوليد، وليست جزءاً من مستند الإيصال المرسل. */
   practice: true;
+  buyerName?: string;
+  issued?: { uuid: string; number: string; json: string };
+  heldId?: string;
   /** مستند البيئة التجريبية للمصلحة (preprod)، لو اتعمل. */
   preprod?: import("./practiceEta").PreprodDoc;
 }
 
 export interface StockForPractice { item: CatalogItem; remaining: Decimal }
+
+const firstNames = ["أحمد", "محمد", "محمود", "علي", "عمر", "يوسف", "حسن", "خالد", "منى", "فاطمة", "مريم", "سارة", "نور", "هبة", "دينا", "أسماء"];
+const familyNames = ["عبد الله", "إبراهيم", "حسين", "مصطفى", "إسماعيل", "عبد الرحمن", "سليمان", "عثمان", "منصور", "سالم", "فؤاد", "كمال"];
+export function randomArabicName(rand: () => number = Math.random): string {
+  const pick = (names: string[]) => names[Math.floor(rand() * names.length)];
+  return `${pick(firstNames)} ${pick(familyNames)} ${pick(familyNames)}`;
+}
 
 /** مولّد أرقام بـseed (نفس اليوم = نفس النتيجة في الاختبارات). */
 export function seededRandom(seed: string): () => number {
@@ -84,7 +91,7 @@ export function generatePractice(stock: readonly StockForPractice[], cfg: Practi
       description: l.name, internalCode: l.itemId, itemType: "EGS", itemCode: l.itemCode, unitType: "EA",
       quantity: D(l.quantity), unitPrice: D(l.unitPrice), discountAmount: D(0), taxes: l.taxes,
     }))).totalAmount;
-    out.push({ id: newId(), day, createdAt: now.toISOString(), lines, totalAmount: total.toFixed(2), practice: true });
+    out.push({ id: newId(), day, createdAt: now.toISOString(), lines, totalAmount: total.toFixed(2), practice: true, buyerName: randomArabicName(rand) });
   }
   return out;
 }

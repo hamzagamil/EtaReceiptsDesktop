@@ -18,7 +18,8 @@ import { AccessDenied, requireAccess } from "./access";
 import { apiUrl, EtaAuthFailed, EtaNotConfigured, etaConfigured, etaGet, etaPost, etaSend, etaToken } from "./eta-api";
 import { applyApprovals, egsNumber, egsRequestBody, egsRequestProblems, etaError, nextEgsNumber, parseCodeRequests, parseGpc, suggestEgsRequest, usedEgsCodes, usedParents, type CodeRequest, type EgsRequestInput } from "../src/core/codes";
 import { ImportRefused, importItems, importReceived, importReceipts, importState } from "./importer";
-import { dailyPractice, generatePracticeNow, getPracticeConfig, practiceDays, practiceOfDay, savePracticeConfig } from "./practice";
+import { dailyPractice, generatePracticeNow, getPracticeConfig, practiceDays, practiceOfDay, practiceStmt, savePracticeConfig } from "./practice";
+import type { PracticeReceipt } from "../src/core/practice";
 import { buildPreprod, cleanPreprodProfile, defaultPreprodProfile, preprodFile, preprodProblems, type PreprodProfile } from "../src/core/practiceEta";
 import { cancelJob, getJob, startJob, stepJob } from "./sync";
 import { callbackInfo, fetchNewDocs } from "./callback";
@@ -247,7 +248,7 @@ interface IssueBody {
 }
 
 /** بيصدر إيصال (السلسلة، الرقم، التخزين) من سطور جاهزة. بيرمي bad() لأي غلط. */
-async function issueNow(db: D1Database, body: IssueBody): Promise<ReceiptRecord> {
+async function issueNow(db: D1Database, body: IssueBody, practice?: PracticeReceipt): Promise<ReceiptRecord> {
   if (!Array.isArray(body.lines) || body.lines.length === 0) throw bad("الإيصال فاضي");
   const payment = body.paymentMethod === PaymentMethods.Visa ? PaymentMethods.Visa : PaymentMethods.Cash;
   const [settings, last] = await Promise.all([getSettings(db), lastReceiptUuid(db)]);
@@ -268,9 +269,10 @@ async function issueNow(db: D1Database, body: IssueBody): Promise<ReceiptRecord>
   if (await receiptNumberUsed(db, issued.record.receiptNumber))
     throw bad(`رقم الإيصال ${issued.record.receiptNumber} اتستخدم قبل كده. غيّر رقم الإيصال الجاي في الإعدادات.`, 409);
 
+  if (practice) practice.issued = { uuid: issued.record.uuid, number: issued.record.receiptNumber, json: issued.record.documentJson };
   // الإيصال ورقم الإيصال الجاي في batch واحد (atomic). لو إيصال تاني اتصدر في نفس اللحظة، الرقم الـUNIQUE بيرفض التاني.
   try {
-    await db.batch([insertReceiptStmt(db, issued.record), saveSettingsStmt(db, issued.settings), ...priceUpdates.map(i => saveItemStmt(db, i))]);
+    await db.batch([insertReceiptStmt(db, issued.record), saveSettingsStmt(db, issued.settings), ...priceUpdates.map(i => saveItemStmt(db, i)), ...(practice ? [practiceStmt(db, practice)] : [])]);
   } catch (e) {
     if (/UNIQUE/i.test(String(e))) throw bad("فيه إيصال تاني اتصدر في نفس اللحظة. جرّب تاني.", 409);
     throw e;
@@ -293,9 +295,8 @@ async function readLine(db: D1Database, l: IssueBody["lines"][number], n: number
   return { item, q, price, discount, unitPrice };
 }
 
-app.post("/receipts", async c => {
-  const db = c.env.DB;
-  const body = await c.req.json<IssueBody>();
+async function createReceipt(env: Env, body: IssueBody, practice?: PracticeReceipt): Promise<ReceiptRecord | { held: HeldReceipt }> {
+  const db = env.DB;
   if (!Array.isArray(body.lines) || body.lines.length === 0) throw bad("الإيصال فاضي");
   // كل الأصناف لازم بأكواد مسموحة (EGS بتاعك أو GS1 مسجل استخدامه ليك). غير كده الإيصال بيستنى الأكواد.
   const settings = await getSettings(db);
@@ -303,21 +304,31 @@ app.post("/receipts", async c => {
   const lineItems = await Promise.all(body.lines.map(l => getItem(db, String(l.itemId))));
   const notOk = lineItems.filter((it): it is CatalogItem => !!it && stateOf(it).state !== "ok");
   if (notOk.length === 0) {
-    const r = await issueNow(db, body);
-    if (settings.autoSubmit && posConfigured(c.env as PosEnv)) c.executionCtx.waitUntil(withSubmitLock(db, () => submitToEta(c.env)).catch(e => console.error("auto submit", e)));
-    return c.json(r, 201);
+    return issueNow(db, body, practice);
   }
-  if (settings.autoRequestCodes) await autoRequestCodes(c.env, notOk).catch(e => console.error("auto codes", e));
+  if (settings.autoRequestCodes) await autoRequestCodes(env, notOk).catch(e => console.error("auto codes", e));
   // ممكن الطلب يرجع إن الكود مسجل ليك بالفعل: نصدر على طول
   const again = await codeStates(db, settings);
   const items2 = await Promise.all(body.lines.map(l => getItem(db, String(l.itemId))));
   if (items2.every(it => !!it && again(it).state === "ok")) {
-    const r = await issueNow(db, body);
-    if (settings.autoSubmit && posConfigured(c.env as PosEnv)) c.executionCtx.waitUntil(withSubmitLock(db, () => submitToEta(c.env)).catch(e => console.error("auto submit", e)));
-    return c.json(r, 201);
+    return issueNow(db, body, practice);
   }
-  const held = await holdReceipt(c.env, body);
-  return c.json({ held }, 202);
+  return { held: await holdReceipt(env, body, practice) };
+}
+
+async function submitGenerated(env: Env): Promise<void> {
+  if ((await getSettings(env.DB)).autoSubmit && posConfigured(env as PosEnv))
+    await withSubmitLock(env.DB, () => submitToEta(env));
+}
+
+async function issueGenerated(env: Env, p: PracticeReceipt): Promise<void> {
+  await createReceipt(env, { lines: p.lines, buyer: { name: p.buyerName } }, p);
+}
+
+app.post("/receipts", async c => {
+  const r = await createReceipt(c.env, await c.req.json<IssueBody>());
+  if (!("held" in r)) c.executionCtx.waitUntil(submitGenerated(c.env).catch(e => console.error("auto submit", e)));
+  return "held" in r ? c.json(r, 202) : c.json(r, 201);
 });
 
 // ===================== إيصالات مستنية أكواد =====================
@@ -334,7 +345,7 @@ async function listHeld(db: D1Database, statuses: HeldStatus[]): Promise<HeldRec
 }
 
 /** بيحفظ البيعة كإيصال مستني أكواد (من غير رقم ولا UUID). بيرمي bad() لو مفيش حاجة يستناها. */
-async function holdReceipt(env: Env, body: IssueBody): Promise<HeldReceipt> {
+async function holdReceipt(env: Env, body: IssueBody, practice?: PracticeReceipt): Promise<HeldReceipt> {
   const db = env.DB;
   if (!Array.isArray(body.lines) || body.lines.length === 0) throw bad("الإيصال فاضي");
   const [settings, state] = await Promise.all([getSettings(db), codeState(db)]);
@@ -366,7 +377,8 @@ async function holdReceipt(env: Env, body: IssueBody): Promise<HeldReceipt> {
     }))).totalAmount.toFixed();
   } catch (e) { throw bad((e as Error).message); }
   held.note = heldNote(check);
-  await batchAll(db, [heldStmt(db, held), ...priceUpdates.map(i => saveItemStmt(db, i))]);
+  if (practice) practice.heldId = held.id;
+  await batchAll(db, [heldStmt(db, held), ...priceUpdates.map(i => saveItemStmt(db, i)), ...(practice ? [practiceStmt(db, practice)] : [])]);
   return held;
 }
 
@@ -1087,7 +1099,9 @@ app.get("/practice", async c => {
 });
 app.put("/practice/config", async c => c.json(await savePracticeConfig(c.env.DB, await c.req.json())));
 app.post("/practice/generate", async c => {
-  const made = await generatePracticeNow(c.env.DB, await getPracticeConfig(c.env.DB));
+  let made: PracticeReceipt[];
+  try { made = await generatePracticeNow(c.env.DB, await getPracticeConfig(c.env.DB), p => issueGenerated(c.env, p)); }
+  finally { c.executionCtx.waitUntil(submitGenerated(c.env).catch(e => console.error("generated submit", e))); }
   return c.json({ made: made.length, day: made[0]?.day ?? null });
 });
 async function preprodProfile(db: D1Database): Promise<{ profile: PreprodProfile; raw: string | null }> {
@@ -1111,7 +1125,8 @@ app.post("/practice/preprod/export", async c => {
   const db = c.env.DB;
   const day = c.req.query("day") ?? "";
   if (!/^\d{4}-\d{2}-\d{2}$/.test(day)) throw bad("حدد اليوم");
-  const [{ profile, raw }, settings, receipts] = await Promise.all([preprodProfile(db), getSettings(db), practiceOfDay(db, day)]);
+  const [{ profile, raw }, settings, all] = await Promise.all([preprodProfile(db), getSettings(db), practiceOfDay(db, day)]);
+  const receipts = all.filter(r => !r.issued && !r.heldId);
   const problems = preprodProblems(profile, settings);
   if (problems.length) throw bad("كمّل بيانات البيئة التجريبية الأول: " + problems.join("، "));
   if (!receipts.length) throw bad("مفيش إيصالات تجريبية في اليوم ده");
@@ -1152,6 +1167,6 @@ export default {
   async scheduled(_e: ScheduledController, env: Env, ctx: ExecutionContext) {
     ctx.waitUntil(periodic(env).then(r => console.log("periodic", JSON.stringify(r))).catch(e => console.error("periodic", e)));
     
-    ctx.waitUntil(ensureSchema(env.DB).then(() => dailyPractice(env.DB)).then(r => r && console.log("practice", JSON.stringify(r))).catch(e => console.error("practice", e)));
+    ctx.waitUntil(ensureSchema(env.DB).then(() => dailyPractice(env.DB, p => issueGenerated(env, p))).then(r => r && console.log("practice", JSON.stringify(r))).finally(() => submitGenerated(env)).catch(e => console.error("practice", e)));
   },
 } satisfies ExportedHandler<Env>;
