@@ -63,7 +63,6 @@ const SCHEMA: string[] = [
      result TEXT NOT NULL DEFAULT '{}')`,
   `CREATE INDEX IF NOT EXISTS eta_deliveries_at ON eta_deliveries (received_at)`,
   `CREATE TABLE IF NOT EXISTS eta_new_docs (uuid TEXT PRIMARY KEY, added_at TEXT NOT NULL, tries INTEGER NOT NULL DEFAULT 0, last_error TEXT NOT NULL DEFAULT '')`,
-  // v7: إيصالات تجريبية (src/core/practice.ts). جدول لوحده: مش إيصالات، ومحدش بيبعته ولا بيحسبه في المخزون.
   `CREATE TABLE IF NOT EXISTS practice_receipts (id TEXT PRIMARY KEY, day TEXT NOT NULL, created_at TEXT NOT NULL, json TEXT NOT NULL)`,
   `CREATE INDEX IF NOT EXISTS practice_day ON practice_receipts (day, created_at)`,
   // v8: كل كود اتبعت له طلب استخدام (codeusages): بيتحجز قبل الإرسال، فما يتبعتش مرتين حتى لو نداءين في نفس الوقت.

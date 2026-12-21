@@ -1,5 +1,3 @@
-// الإيصالات التجريبية (src/core/practice.ts): تخزينها في جدول practice_receipts لوحده، وتوليدها يومياً.
-// ⚠️ الجدول ده ما بيتقريش من الإرسال للمصلحة ولا الـZIP ولا السلسلة ولا المخزون، ومفيش API بيحوّل تجريبي لإيصال.
 import { cairoNow, cleanPracticeConfig, defaultPracticeConfig, generatePractice, type PracticeConfig, type PracticeReceipt } from "../src/core/practice";
 import { computeStock } from "../src/core/portal";
 import { batchAll, getSettings, listItems, listReceived, receiptsInOrder } from "./db";
@@ -15,7 +13,6 @@ export async function savePracticeConfig(db: D1Database, v: Partial<PracticeConf
   return cfg;
 }
 
-/** الأيام اللي فيها تجريبي، وعدد وإجمالي كل يوم. */
 export async function practiceDays(db: D1Database) {
   const { results } = await db.prepare(`SELECT day, COUNT(*) AS count, SUM(CAST(json_extract(json, '$.totalAmount') AS REAL)) AS total
     FROM practice_receipts GROUP BY day ORDER BY day DESC LIMIT 60`).all<{ day: string; count: number; total: number }>();
@@ -27,7 +24,7 @@ export async function practiceOfDay(db: D1Database, day: string): Promise<Practi
   return results.map(r => JSON.parse(r.json) as PracticeReceipt);
 }
 
-/** بيولّد مجموعة تجريبية من الأصناف اللي ليها رصيد (نفس حساب المخزون بتاع التطبيق) وسعر بيع. */
+
 export async function generatePracticeNow(db: D1Database, cfg: PracticeConfig, now = new Date()): Promise<PracticeReceipt[]> {
   const [items, received, receipts, settings] = await Promise.all([listItems(db), listReceived(db), receiptsInOrder(db), getSettings(db)]);
   const stock = computeStock(items, received, receipts, settings.stockStartDate)

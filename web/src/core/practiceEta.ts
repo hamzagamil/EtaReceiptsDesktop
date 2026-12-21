@@ -36,9 +36,8 @@ export function cleanPreprodProfile(v: Partial<PreprodProfile>, base: PreprodPro
 
 const asSettings = (p: PreprodProfile): AppSettings => ({ ...defaultSettings(), ...p, firstPreviousUuid: p.lastUuid, chainPreviousUuid: true });
 
-/** اللي ناقص أو غلط. production: إعداداتك الحقيقية (عشان أرقام البيئة التجريبية ما تتلخبطش مع أرقام إيصالاتك). */
+
 export function preprodProblems(p: PreprodProfile, production: AppSettings): string[] {
-  // البادئة ممكن تبقى فاضية هنا (في الإيصالات الحقيقية لازم)
   const out = settingsProblems({ ...asSettings(p), receiptPrefix: p.receiptPrefix.trim() || "-" });
   if (p.receiptPrefix.trim() === production.receiptPrefix.trim())
     out.push("بادئة الرقم لازم تختلف عن بادئة إيصالاتك الحقيقية");
@@ -52,15 +51,12 @@ export function cairoStamp(d: Date): string {
   return `${p.year}${p.month}${p.day}-${p.hour}${p.minute}`;
 }
 
-/** رقم بشكل أرقام البيئة التجريبية ([بادئة]YYYYMMDD-HHMM-رقم عشوائي)؟ الاستيراد للدفتر بيرفضه. */
+
 export function looksLikePracticeNumber(n: string): boolean {
   return /(^|[^0-9])20\d{6}-\d{4}-\d{4,}$/.test(n.trim());
 }
 
-/**
- * رقم الإيصال التجريبي: [البادئة]تاريخ-ساعة-رقم عشوائي (20261221-1530-4821). taken: الأرقام اللي اتاخدت قبل كده،
- * والرقم الجديد بيتضاف ليها. لو الأربع أرقام اتملوا في نفس الدقيقة، الرقم العشوائي بيكبر.
- */
+
 export function preprodNumber(prefix: string, issued: Date, taken: Set<string>, rand: () => number = Math.random): string {
   const base = `${prefix.trim()}${cairoStamp(issued)}-`;
   for (let digits = 4, tries = 0; ; tries++) {
@@ -70,11 +66,7 @@ export function preprodNumber(prefix: string, issued: Date, taken: Set<string>, 
   }
 }
 
-/**
- * بيعمل مستندات المصلحة للإيصالات التجريبية دي بالترتيب: رقم فيه التاريخ والساعة ورقم عشوائي (preprodNumber)،
- * والـpreviousUUID = اللي قبله في سلستها. الوقت: دلوقتي (ثانية بين كل إيصال والتاني، ومفيش وقت في المستقبل).
- * taken: أرقام البيئة التجريبية اللي اتاخدت قبل كده (عشان ما تتكررش).
- */
+
 export async function buildPreprod(profile: PreprodProfile, receipts: readonly PracticeReceipt[], items: ReadonlyMap<string, CatalogItem>, now = new Date(),
   taken: Set<string> = new Set(), rand: () => number = Math.random): Promise<{ built: { id: string; doc: PreprodDoc }[]; profile: PreprodProfile }> {
   const seller = toSeller(asSettings(profile));

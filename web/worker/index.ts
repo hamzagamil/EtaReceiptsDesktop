@@ -1078,10 +1078,6 @@ app.post("/import/received", async c => {
   return c.json(await importReceived(c.env.DB, chunk(b.invoices, 100, "الفواتير المستلمة")));
 });
 
-// ===================== إيصالات تجريبية (src/core/practice.ts) =====================
-// للتمرين بس: مش بتتبعت للمصلحة، ما لهاش رقم ولا UUID، وما بتأثرش على السلسلة ولا المخزون.
-// مفيش هنا (ولا في أي مكان) endpoint بيحوّل تجريبي لإيصال حقيقي.
-
 app.get("/practice", async c => {
   const db = c.env.DB;
   const day = c.req.query("day") ?? "";
@@ -1094,7 +1090,6 @@ app.post("/practice/generate", async c => {
   const made = await generatePracticeNow(c.env.DB, await getPracticeConfig(c.env.DB));
   return c.json({ made: made.length, day: made[0]?.day ?? null });
 });
-// ملف البيئة التجريبية للمصلحة (preprod): src/core/practiceEta.ts. الإيصالات الحقيقية ما بتتلمسش.
 async function preprodProfile(db: D1Database): Promise<{ profile: PreprodProfile; raw: string | null }> {
   const [row, settings] = await Promise.all([db.prepare(`SELECT json FROM sync WHERE key = 'practice_preprod'`).first<{ json: string }>(), getSettings(db)]);
   const base = defaultPreprodProfile(settings);
@@ -1111,7 +1106,7 @@ app.put("/practice/preprod", async c => {
   await db.prepare(`INSERT INTO sync (key, json) VALUES ('practice_preprod', ?) ON CONFLICT(key) DO UPDATE SET json = excluded.json`).bind(JSON.stringify(profile)).run();
   return c.json({ profile, problems: preprodProblems(profile, await getSettings(db)) });
 });
-/** ملف اليوم للبيئة التجريبية: الإيصالات اللي لسه مالهاش مستند بتاخد أرقام من عدّاد البيئة التجريبية. */
+
 app.post("/practice/preprod/export", async c => {
   const db = c.env.DB;
   const day = c.req.query("day") ?? "";
@@ -1156,7 +1151,7 @@ export default {
   // كل 10 دقايق: الإيصالات المستنية أكواد، طلبات الأكواد، الإرسال الآلي للمصلحة، ومتابعة الحالة (periodic)
   async scheduled(_e: ScheduledController, env: Env, ctx: ExecutionContext) {
     ctx.waitUntil(periodic(env).then(r => console.log("periodic", JSON.stringify(r))).catch(e => console.error("periodic", e)));
-    // التجريبي اليومي (لو متفعّل): منفصل تماماً عن الإرسال
+    
     ctx.waitUntil(ensureSchema(env.DB).then(() => dailyPractice(env.DB)).then(r => r && console.log("practice", JSON.stringify(r))).catch(e => console.error("practice", e)));
   },
 } satisfies ExportedHandler<Env>;
