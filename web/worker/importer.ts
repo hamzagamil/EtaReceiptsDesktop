@@ -6,7 +6,8 @@ import { computeUuid, isUuid } from "../src/core/eta";
 import { newItem, type CatalogItem } from "../src/core/catalog";
 import type { ReceiptRecord } from "../src/core/model";
 import type { ReceivedInvoice } from "../src/core/portal";
-import { batchAll, getReceivedByIds, insertNewItemStmt, insertReceiptStmt, lastReceiptUuid, listItems, saveItemStmt, saveReceivedStmt } from "./db";
+import { batchAll, getReceivedByIds, getSettings, insertNewItemStmt, insertReceiptStmt, lastReceiptUuid, listItems, saveItemStmt, saveReceivedStmt } from "./db";
+import { looksLikePracticeNumber } from "../src/core/practiceEta";
 
 export class ImportRefused extends Error {}
 
@@ -72,12 +73,20 @@ export async function importReceipts(db: D1Database, incoming: ReceiptRecord[]) 
   const fresh = incoming.filter(r => !present.has(s(r.uuid)));
   if (fresh.length === 0) return { added: 0, skipped: incoming.length };
 
+  // الإيصالات التجريبية (أو ملف البيئة التجريبية) عمرها ما تدخل الدفتر: مش مبيعات حقيقية
+  await refusePractice(db, fresh);
+  const rin = (await getSettings(db)).rin.trim();
+
   // كل إيصال: UUID شكله صح ومطابق للمستند، ورقمه مش مستخدم
   for (const r of fresh) {
     if (!isUuid(s(r.uuid))) throw new ImportRefused(`الإيصال ${r.receiptNumber}: الـUUID مش بالشكل الصحيح`);
     let doc;
     try { doc = parseJson(s(r.documentJson)); } catch { throw new ImportRefused(`الإيصال ${r.receiptNumber}: المستند مش JSON صحيح`); }
     if (!(doc instanceof JObj) || (await computeUuid(doc)) !== r.uuid) throw new ImportRefused(`الإيصال ${r.receiptNumber}: الـUUID مش مطابق للمستند، فما اتستوردش`);
+    // الإيصال لازم يكون بتاعك: رقم تسجيل البائع = رقم تسجيلك
+    const seller = doc.get("seller");
+    const sellerRin = seller instanceof JObj ? seller.str("rin").trim() : "";
+    if (rin && sellerRin !== rin) throw new ImportRefused(`الإيصال ${r.receiptNumber}: رقم تسجيل البائع (${sellerRin || "فاضي"}) مش رقم تسجيلك`);
   }
   const nums = fresh.map(r => s(r.receiptNumber));
   if (new Set(nums).size !== nums.length) throw new ImportRefused("فيه رقم إيصال متكرر في الملف");
@@ -107,6 +116,21 @@ export async function importReceipts(db: D1Database, incoming: ReceiptRecord[]) 
       : [stmt];
   }));
   return { added: fresh.length, skipped: incoming.length - fresh.length };
+}
+
+/**
+ * بيرفض الدفعة لو فيها إيصال تجريبي: نفس UUID أو رقم إيصال من مستندات البيئة التجريبية المحفوظة،
+ * أو رقم بشكل أرقام البيئة التجريبية (تاريخ-ساعة-رقم عشوائي).
+ */
+async function refusePractice(db: D1Database, receipts: readonly ReceiptRecord[]) {
+  const byShape = receipts.find(r => looksLikePracticeNumber(s(r.receiptNumber)));
+  if (byShape) throw new ImportRefused(`الإيصال ${byShape.receiptNumber}: رقمه بشكل أرقام الإيصالات التجريبية. الإيصالات التجريبية مش مبيعات حقيقية، فما بتتبعتش للمصلحة ولا بتتحسب في المخزون.`);
+  const { results } = await db.prepare(`SELECT json_extract(json, '$.preprod.uuid') AS u, json_extract(json, '$.preprod.number') AS n
+    FROM practice_receipts WHERE json_extract(json, '$.preprod.uuid') IS NOT NULL`).all<{ u: string; n: string }>();
+  if (!results.length) return;
+  const uuids = new Set(results.map(x => x.u)), nums = new Set(results.map(x => x.n));
+  const hit = receipts.find(r => uuids.has(s(r.uuid)) || nums.has(s(r.receiptNumber)));
+  if (hit) throw new ImportRefused(`الإيصال ${hit.receiptNumber}: ده إيصال تجريبي (من ملف البيئة التجريبية). الإيصالات التجريبية مش مبيعات حقيقية، فما بتتبعتش للمصلحة ولا بتتحسب في المخزون.`);
 }
 
 /** الفواتير المستلمة: الجديد بيتضاف. الموجود بيتحدث، إلا لو الموجود سطوره متجابة والجاي لأ. */

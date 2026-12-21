@@ -52,6 +52,11 @@ export function cairoStamp(d: Date): string {
   return `${p.year}${p.month}${p.day}-${p.hour}${p.minute}`;
 }
 
+/** رقم بشكل أرقام البيئة التجريبية ([بادئة]YYYYMMDD-HHMM-رقم عشوائي)؟ الاستيراد للدفتر بيرفضه. */
+export function looksLikePracticeNumber(n: string): boolean {
+  return /(^|[^0-9])20\d{6}-\d{4}-\d{4,}$/.test(n.trim());
+}
+
 /**
  * رقم الإيصال التجريبي: [البادئة]تاريخ-ساعة-رقم عشوائي (20261221-1530-4821). taken: الأرقام اللي اتاخدت قبل كده،
  * والرقم الجديد بيتضاف ليها. لو الأربع أرقام اتملوا في نفس الدقيقة، الرقم العشوائي بيكبر.

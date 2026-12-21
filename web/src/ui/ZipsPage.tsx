@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import { api, localTime, type ReceiptStats } from "./api";
 import { EtaSubmit } from "./EtaSubmit";
+import { ZipUpload } from "./ZipUpload";
 
 export function ZipsPage({ version, onChanged }: { version: number; onChanged: () => void }) {
   const [zips, setZips] = useState<{ name: string; receipts: number; exportedAt: string }[]>([]);
@@ -38,6 +39,7 @@ export function ZipsPage({ version, onChanged }: { version: number; onChanged: (
   return (
     <>
       <EtaSubmit version={version} onChanged={() => { void load(); onChanged(); }} />
+      <ZipUpload onChanged={() => { void load(); onChanged(); }} />
       <div className="card">
         <h2 style={{ marginTop: 0 }}>أو: 1. اعمل ملف ZIP</h2>
         <p>{stats ? (stats.pending === 0 ? "كل الإيصالات اتحطت في ZIP قبل كده." : `${stats.pending} إيصال مستنيين يتحطوا في ZIP (أقدمهم ${localTime(stats.oldestPending ?? "")}).`) : "…"}</p>
