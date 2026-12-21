@@ -1118,7 +1118,9 @@ app.post("/practice/preprod/export", async c => {
   const todo = receipts.filter(r => !r.preprod);
   if (todo.length) {
     const items = new Map((await listItems(db)).map(i => [i.id, i]));
-    const { built, profile: next } = await buildPreprod(profile, todo, items);
+    // أرقام البيئة التجريبية اللي اتاخدت قبل كده: ما تتكررش
+    const { results: used } = await db.prepare(`SELECT json_extract(json, '$.preprod.number') AS n FROM practice_receipts WHERE json_extract(json, '$.preprod.number') IS NOT NULL`).all<{ n: string }>();
+    const { built, profile: next } = await buildPreprod(profile, todo, items, new Date(), new Set(used.map(u => u.n)));
     // العدّاد بيتحجز الأول: لو تنزيلين في نفس الوقت، التاني بيرفض بدل ما الأرقام تتكرر
     const claim = raw === null
       ? await db.prepare(`INSERT INTO sync (key, json) VALUES ('practice_preprod', ?) ON CONFLICT(key) DO NOTHING`).bind(JSON.stringify(next)).run()

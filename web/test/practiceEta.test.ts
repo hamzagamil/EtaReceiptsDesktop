@@ -4,7 +4,7 @@ import { defaultSettings, newItem, type AppSettings } from "../src/core/catalog"
 import { computeUuid } from "../src/core/eta";
 import { parseJson, type JObj } from "../src/core/json";
 import { Defaults } from "../src/core/model";
-import { buildPreprod, defaultPreprodProfile, preprodFile, preprodProblems } from "../src/core/practiceEta";
+import { buildPreprod, defaultPreprodProfile, preprodFile, preprodNumber, preprodProblems } from "../src/core/practiceEta";
 import type { PracticeReceipt } from "../src/core/practice";
 
 const prod: AppSettings = {
@@ -35,8 +35,9 @@ describe("ملف البيئة التجريبية (preprod)", () => {
     const p = { ...defaultPreprodProfile(prod), deviceSerialNumber: "PRE-1", receiptPrefix: "PRAC-" };
     const now = new Date("2026-12-21T12:00:00Z");
     const { built, profile } = await buildPreprod(p, [pr("x", [["a", "2", "48"]]), pr("y", [["b", "1", "100"]])], items, now);
-    expect(built.map(b => b.doc.number)).toEqual(["PRAC-000001", "PRAC-000002"]);
-    expect(profile.nextReceiptNumber).toBe(3);
+    // 12:00Z = 14:00 بتوقيت القاهرة؛ الإيصالين قبلها بثواني (13:59)
+    expect(built.map(b => b.doc.number).every(n => /^PRAC-20261221-1359-\d{4}$/.test(n))).toBe(true);
+    expect(new Set(built.map(b => b.doc.number)).size).toBe(2);
     expect(profile.lastUuid).toBe(built[1].doc.uuid);
     const docs = built.map(b => parseJson(b.doc.json) as JObj);
     const h = (d: JObj) => d.get("header") as JObj;
@@ -46,10 +47,21 @@ describe("ملف البيئة التجريبية (preprod)", () => {
     expect(built[0].doc.json).not.toContain("REAL-1");
     expect(built.every(b => Date.parse(b.doc.issued) < now.getTime())).toBe(true);
     expect(built[1].doc.json).toContain('"totalAmount":114');
-    const bare = await buildPreprod({ ...p, receiptPrefix: "" }, [pr("z", [["a", "1", "48"]])], items, now);
-    expect(bare.built[0].doc.number).toBe("000001");
     const file = JSON.parse(preprodFile(built.map(b => b.doc)));
     expect(file.receipts).toHaveLength(2);
     expect(file.signatures).toEqual([]);
+    const bare = await buildPreprod({ ...p, receiptPrefix: "" }, [pr("z", [["a", "1", "48"]])], items, now);
+    expect(bare.built[0].doc.number).toMatch(/^20261221-1359-\d{4}$/);
+  });
+
+  it("الرقم العشوائي ما بيتكررش", () => {
+    const at = new Date("2026-12-21T12:00:00Z");
+    const taken = new Set(["20261221-1400-0000"]);
+    let k = 0;
+    const rand = () => [0, 0, 0.5][k++] ?? 0.7;                          // أول رقمين مكررين
+    expect(preprodNumber("", at, taken, rand)).toBe("20261221-1400-5000");
+    expect(taken.has("20261221-1400-5000")).toBe(true);
+    // كل الأربع أرقام اتاخدوا (أو الحظ وحش): الرقم بيكبر
+    expect(preprodNumber("", at, taken, () => 0)).toBe("20261221-1400-00000");
   });
 });
