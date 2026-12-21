@@ -17,6 +17,7 @@ import { AccessDenied, requireAccess } from "./access";
 import { apiUrl, EtaAuthFailed, EtaNotConfigured, etaConfigured, etaGet, etaPost, etaSend, etaToken } from "./eta-api";
 import { applyApprovals, egsNumber, egsRequestBody, egsRequestProblems, etaError, nextEgsNumber, parseCodeRequests, parseGpc, suggestEgsRequest, usedEgsCodes, usedParents, type CodeRequest, type EgsRequestInput } from "../src/core/codes";
 import { ImportRefused, importItems, importReceived, importReceipts, importState } from "./importer";
+import { dailyPractice, generatePracticeNow, getPracticeConfig, practiceDays, practiceOfDay, savePracticeConfig } from "./practice";
 import { cancelJob, getJob, startJob, stepJob } from "./sync";
 import { callbackInfo, fetchNewDocs } from "./callback";
 import { checkSubmissions } from "./check";
@@ -1036,6 +1037,33 @@ app.post("/import/received", async c => {
   return c.json(await importReceived(c.env.DB, chunk(b.invoices, 100, "الفواتير المستلمة")));
 });
 
+// ===================== إيصالات تجريبية (src/core/practice.ts) =====================
+// للتمرين بس: مش بتتبعت للمصلحة، ما لهاش رقم ولا UUID، وما بتأثرش على السلسلة ولا المخزون.
+// مفيش هنا (ولا في أي مكان) endpoint بيحوّل تجريبي لإيصال حقيقي.
+
+app.get("/practice", async c => {
+  const db = c.env.DB;
+  const day = c.req.query("day") ?? "";
+  const [config, days] = await Promise.all([getPracticeConfig(db), practiceDays(db)]);
+  const show = day || days[0]?.day || "";
+  return c.json({ config, days, day: show, receipts: show ? await practiceOfDay(db, show) : [] });
+});
+app.put("/practice/config", async c => c.json(await savePracticeConfig(c.env.DB, await c.req.json())));
+app.post("/practice/generate", async c => {
+  const made = await generatePracticeNow(c.env.DB, await getPracticeConfig(c.env.DB));
+  return c.json({ made: made.length, day: made[0]?.day ?? null });
+});
+app.delete("/practice/:id", async c => {
+  await c.env.DB.prepare(`DELETE FROM practice_receipts WHERE id = ?`).bind(c.req.param("id")).run();
+  return c.json({ ok: true });
+});
+app.delete("/practice", async c => {
+  const day = c.req.query("day");
+  if (!day || !/^\d{4}-\d{2}-\d{2}$/.test(day)) throw bad("حدد اليوم");
+  const r = await c.env.DB.prepare(`DELETE FROM practice_receipts WHERE day = ?`).bind(day).run();
+  return c.json({ deleted: r.meta.changes });
+});
+
 export { EtaNotifications } from "./callback";
 
 export default {
@@ -1043,5 +1071,7 @@ export default {
   // كل 10 دقايق: الإيصالات المستنية أكواد، طلبات الأكواد، الإرسال الآلي للمصلحة، ومتابعة الحالة (periodic)
   async scheduled(_e: ScheduledController, env: Env, ctx: ExecutionContext) {
     ctx.waitUntil(periodic(env).then(r => console.log("periodic", JSON.stringify(r))).catch(e => console.error("periodic", e)));
+    // التجريبي اليومي (لو متفعّل): منفصل تماماً عن الإرسال
+    ctx.waitUntil(ensureSchema(env.DB).then(() => dailyPractice(env.DB)).then(r => r && console.log("practice", JSON.stringify(r))).catch(e => console.error("practice", e)));
   },
 } satisfies ExportedHandler<Env>;

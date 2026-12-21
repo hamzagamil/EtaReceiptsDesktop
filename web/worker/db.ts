@@ -3,7 +3,7 @@ import { defaultSettings, type AppSettings, type CatalogItem } from "../src/core
 import type { ReceiptRecord } from "../src/core/model";
 import type { ReceivedInvoice } from "../src/core/portal";
 
-const SCHEMA_VERSION = 6;
+const SCHEMA_VERSION = 7;
 
 const SCHEMA: string[] = [
   `CREATE TABLE IF NOT EXISTS meta (key TEXT PRIMARY KEY, value TEXT NOT NULL)`,
@@ -63,6 +63,9 @@ const SCHEMA: string[] = [
      result TEXT NOT NULL DEFAULT '{}')`,
   `CREATE INDEX IF NOT EXISTS eta_deliveries_at ON eta_deliveries (received_at)`,
   `CREATE TABLE IF NOT EXISTS eta_new_docs (uuid TEXT PRIMARY KEY, added_at TEXT NOT NULL, tries INTEGER NOT NULL DEFAULT 0, last_error TEXT NOT NULL DEFAULT '')`,
+  // v7: إيصالات تجريبية (src/core/practice.ts). جدول لوحده: مش إيصالات، ومحدش بيبعته ولا بيحسبه في المخزون.
+  `CREATE TABLE IF NOT EXISTS practice_receipts (id TEXT PRIMARY KEY, day TEXT NOT NULL, created_at TEXT NOT NULL, json TEXT NOT NULL)`,
+  `CREATE INDEX IF NOT EXISTS practice_day ON practice_receipts (day, created_at)`,
 ];
 
 let ready: Promise<void> | null = null;

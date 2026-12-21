@@ -9,6 +9,7 @@ import { ReceiptsPage } from "./ui/ReceiptsPage";
 import { ZipsPage } from "./ui/ZipsPage";
 import { PurchasesPage } from "./ui/PurchasesPage";
 import { PricesPage } from "./ui/PricesPage";
+import { PracticePage } from "./ui/PracticePage";
 import "./ui/styles.css";
 
 const TABS = [
@@ -17,6 +18,7 @@ const TABS = [
   ["zips", "ZIP والرفع"],
   ["purchases", "المشتريات والمخزون"],
   ["prices", "أسعار من الفواتير"],
+  ["practice", "إيصالات تجريبية"],
   ["items", "الأصناف"],
   ["settings", "الإعدادات"],
 ] as const;
@@ -80,6 +82,7 @@ function App() {
         {tab === "zips" && <ZipsPage version={version} onChanged={changed} />}
         {tab === "purchases" && <PurchasesPage onItemsChanged={changed} />}
         {tab === "prices" && <PricesPage onItemsChanged={changed} />}
+        {tab === "practice" && <PracticePage />}
       </main>
     </>
   );
