@@ -1,8 +1,8 @@
-// ملخص طلبات الأكواد اللي اتعملت لوحدها في اليوم (استخدام GS1 أو EGS جديد).
-import { useEffect, useState } from "react";
+// ملخص طلبات الأكواد اللي اتعملت لوحدها في اليوم (استخدام GS1 أو كود EGS بتاع المورد)، ودورة الطلبات لكل الأصناف.
+import { useEffect, useRef, useState } from "react";
 import type { AutoCodeLog } from "../core/autocodes";
 import type { CatalogItem } from "../core/catalog";
-import { api, localTime } from "./api";
+import { api, localTime, type CodesSummary } from "./api";
 import { EgsRequest } from "./EgsRequest";
 
 const RESULT: Record<AutoCodeLog["result"], [string, string]> = {
@@ -18,8 +18,39 @@ export function AutoCodes({ items, rin, onChanged }: { items: CatalogItem[]; rin
   const [err, setErr] = useState("");
   const [msg, setMsg] = useState("");
 
-  const load = async (d = day) => { try { setRows((await api.autoCodesLog(d)).entries); } catch (e) { setErr((e as Error).message); } };
+  const [sum, setSum] = useState<CodesSummary | null>(null);
+  const [cycle, setCycle] = useState("");
+  const stop = useRef(false);
+  const running = useRef(false);
+
+  const load = async (d = day) => {
+    try {
+      const [log, s] = await Promise.all([api.autoCodesLog(d), api.codesSummary()]);
+      setRows(log.entries); setSum(s);
+    } catch (e) { setErr((e as Error).message); }
+  };
   useEffect(() => { void load(day); }, [day]);
+
+  // دورة لكل الأصناف: كل نداء لحد 25 طلب، لحد ما مفيش أصناف محتاجة طلب (أو نداء ما بعتش حاجة)
+  const runCycle = async () => {
+    if (running.current) return;
+    running.current = true; stop.current = false;
+    setBusy(true); setErr(""); setMsg("");
+    let sent = 0, already = 0, failed = 0;
+    try {
+      for (let first = true; ; first = false) {
+        const r = await api.requestAllCodes(first);
+        sent += r.entries.filter(x => x.result === "sent").length;
+        already += r.entries.filter(x => x.result === "already").length;
+        failed += r.entries.filter(x => x.result === "failed" || x.result === "needs_input").length;
+        setCycle(`اتبعت ${sent} طلب، و${already} كانوا موجودين، و${failed} فشلوا. فاضل ${r.remaining} صنف (${r.remainingGs1} باركود، ${r.remainingEgs} كود مورد).`);
+        if (r.remaining === 0 || r.entries.length === 0 || stop.current) break;
+      }
+      setMsg("الدورة خلصت. الطلبات دلوقتي عند المصلحة: الصنف بياخد الكود لوحده أول ما يتوافق عليه.");
+      await load(); onChanged();
+    } catch (e) { setErr((e as Error).message); }
+    finally { running.current = false; setBusy(false); }
+  };
 
   const now = async () => {
     setBusy(true); setErr(""); setMsg("");
@@ -39,8 +70,25 @@ export function AutoCodes({ items, rin, onChanged }: { items: CatalogItem[]; rin
         <label>يوم<input className="ltr" type="date" value={day} onChange={e => setDay(e.target.value)} /></label>
         <button onClick={now} disabled={busy}>اطلب دلوقتي</button>
       </div>
+      {sum && (
+        <div className="card" style={{ margin: ".6rem 0" }}>
+          <b>دورة طلب استخدام الأكواد لكل الأصناف</b>
+          <p className="note">
+            من {sum.total} صنف: {sum.ok} كودهم مسموح، {sum.waiting} مستنيين المصلحة، {sum.rejected} اترفضوا،
+            {" "}{sum.request_gs1 + sum.request_egs} محتاجين طلب استخدام ({sum.request_gs1} باركود GS1، {sum.request_egs} كود EGS بتاع المورد
+            {sum.failedToday ? `، منهم ${sum.failedToday} فشلوا النهارده ومش هيتعادوا لحد بكرة` : ""})،
+            {" "}و{sum.none} مالهمش كود في المصدر نطلبه (محتاجين كود EGS جديد أو تربطهم بصنف من صفحة الأصناف).
+          </p>
+          <p className="note">الطلب بيروح للمصلحة باستخدام نفس الكود من مصدره (الباركود أو كود المورد)، مش كود جديد. موظف المصلحة بيوافق، وبعدها الكود ينفع في الإيصالات.</p>
+          <div className="row">
+            <button className="primary" onClick={runCycle} disabled={busy || sum.request_gs1 + sum.request_egs - sum.failedToday <= 0}>ابدأ الدورة</button>
+            {busy && running.current && <button onClick={() => { stop.current = true; }}>وقّف بعد الدفعة دي</button>}
+          </div>
+          {cycle && <p className="ok">{cycle}</p>}
+        </div>
+      )}
       <p className="note">
-        {rows.length === 0 ? "مفيش طلبات في اليوم ده." : `${sent.length} طلب اتبعت (${sent.filter(r => r.type === "GS1").length} استخدام باركود GS1، و${sent.filter(r => r.type === "EGS").length} كود EGS جديد)${rows.length > sent.length ? `، و${rows.length - sent.length} ما اتبعتوش أو محتاجينك أو كانوا موجودين` : ""}.`}
+        {rows.length === 0 ? "مفيش طلبات في اليوم ده." : `${sent.length} طلب اتبعت (${sent.filter(r => r.type === "GS1").length} استخدام باركود GS1، و${sent.filter(r => r.type === "EGS").length} استخدام كود EGS بتاع المورد)${rows.length > sent.length ? `، و${rows.length - sent.length} ما اتبعتوش أو محتاجينك أو كانوا موجودين` : ""}.`}
         {" "}بتتعمل لوحدها كل 10 دقايق للأصناف اللي في فواتير الشراء من يوم بداية المخزون والإيصالات المستنية.
       </p>
       {msg && <p className="ok">{msg}</p>}
@@ -63,7 +111,7 @@ export function AutoCodes({ items, rin, onChanged }: { items: CatalogItem[]; rin
                   <td>
                     <span className={cls}>{label}</span><div className="note">{r.note}</div>
                     {(r.result === "needs_input" || r.result === "failed") && r.type === "EGS" && items.some(x => x.id === r.itemId) &&
-                      <button onClick={() => setEditing(r.itemId)}>اكتب الاسم وابعت</button>}
+                      <button onClick={() => setEditing(r.itemId)}>اطلب كود EGS جديد بداله</button>}
                   </td>
                 </tr>
               );

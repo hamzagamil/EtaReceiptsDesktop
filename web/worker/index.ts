@@ -3,7 +3,8 @@ import { Hono } from "hono";
 import { HTTPException } from "hono/http-exception";
 import { combineItems, defaultSettings, fixForeignCodes, isOwnCode, itemProblems, newItem, newItemId, settingsProblems, toLine, type AppSettings, type CatalogItem } from "../src/core/catalog";
 import { checkHeld, heldNote, needsAction, type HeldReceipt, type HeldStatus } from "../src/core/held";
-import { approvedGs1, codeState as itemCodeState, codeUsageBody, englishNameFor, parseCodeDetails, type AutoCodeLog, type CodeState as ItemCodeState } from "../src/core/autocodes";
+import { codeState as itemCodeState, codeUsageBody, linkUsableSupplierCodes, type AutoCodeLog, type CodeState as ItemCodeState } from "../src/core/autocodes";
+import { addUsable, usableCodes } from "./usable";
 import { calculate } from "../src/core/eta";
 import type { ReceiptRecord } from "../src/core/model";
 import { checkChain, importReceipt, issueReceipt, nextPreviousUuid } from "../src/core/book";
@@ -191,7 +192,7 @@ app.post("/items/fix-codes", async c => {
   const db = c.env.DB;
   const [items, settings] = await Promise.all([listItems(db), getSettings(db)]);
   if (!settings.rin.trim()) throw bad("اكتب رقم التسجيل الضريبي في الإعدادات الأول");
-  const fix = fixForeignCodes(items, settings.rin);
+  const fix = fixForeignCodes(items, settings.rin, await usableCodes(db));
   const ids = new Set([...fix.changed, ...fix.merged.map(m => m.into)].map(i => i.id));
   const removed = [...new Set(fix.merged.map(m => m.from.id))];
   // المسح الأول عشان قيد الكود الـUNIQUE
@@ -730,11 +731,14 @@ async function refreshCodeRequests(env: Env): Promise<CodeState & { linked: stri
     all.push(...page);
     if (page.length < 100) break;
   }
-  const items = await listItems(db);
+  const [items, settings] = await Promise.all([listItems(db), getSettings(db)]);
   const { changed, done, rejected } = applyApprovals(items, state.pending, all);
-  // الأكواد المعتمدة اللي مش على أي صنف (مثلاً اتطلبت من البوابة) بتتضاف أصناف جديدة، زي مزامنة الأكواد في الديسكتوب
-  // (طلبات استخدام الباركود GS1 مش أصناف جديدة: الباركود بيبقى مسموح بس)
-  const added = mergeCodes(items, all.filter(r => r.status.toLowerCase() === "approved" && !/^\d+$/.test(r.itemCode.trim()))
+  // طلبات استخدام كود EGS بتاع مورد اتوافق عليها (من هنا أو من البوابة): الصنف اللي عليه كود المورد ده بياخده
+  const usable = await usableCodes(db, all);
+  for (const it of linkUsableSupplierCodes(items, usable, settings.rin, usable)) if (!changed.some(x => x.id === it.id)) changed.push(it);
+  // أكوادك المعتمدة (ببادئة رقم تسجيلك) اللي مش على أي صنف (مثلاً اتطلبت من البوابة) بتتضاف أصناف جديدة، زي مزامنة الأكواد في الديسكتوب
+  // (طلبات استخدام GS1 أو EGS مورد مش أصناف جديدة: الكود بيبقى مسموح بس)
+  const added = mergeCodes(items, all.filter(r => r.status.toLowerCase() === "approved" && isOwnCode("EGS", r.itemCode, settings.rin))
     .map(r => ({ codeType: "EGS", itemCode: r.itemCode, name: r.codeName, status: r.status, active: r.active })));
   const pending = Object.fromEntries(Object.entries(state.pending).filter(([id]) => !(id in done) && !(id in rejected)));
   const next: CodeState = { requests: all, pending, rejected: { ...state.rejected, ...rejected }, refreshedAt: new Date().toISOString() };
@@ -829,38 +833,11 @@ app.post("/codes/requests", async c => {
 // ===================== الأكواد المسموحة والطلبات الآلية =====================
 // src/core/autocodes.ts: الصنف بيتباع بكود EGS بتاعك، أو GS1 مسجل استخدامه ليك. غير كده بنطلب لوحدنا (لو الإعداد شغال).
 
-/** أكواد GS1 المسموحة: طلبات اتوافق عليها، أو "عندك استخدام عليه" من المصلحة، أو اتباعت في إيصال اتقبل (ZIP أو Valid). */
-async function gs1Allowed(db: D1Database, state: CodeState): Promise<Set<string>> {
-  const ok = approvedGs1(state.requests);
-  const known = await db.prepare(`SELECT json FROM portal WHERE key = 'gs1_usable'`).first<{ json: string }>();
-  for (const c of known ? (JSON.parse(known.json) as string[]) : []) ok.add(c);
-  const { results } = await db.prepare(`SELECT r.document_json FROM receipts r LEFT JOIN receipt_eta e ON e.uuid = r.uuid
-    WHERE (r.exported_zip <> '' AND r.exported_zip NOT LIKE 'api:%' AND (e.status IS NULL OR e.status NOT IN ('invalid', 'rejected'))) OR e.status = 'valid'`).all<{ document_json: string }>();
-  for (const r of results) for (const c of gs1CodesIn(r.document_json)) ok.add(c);
-  return ok;
-}
-
-/** أكواد GS1 في مستند إيصال. */
-function gs1CodesIn(documentJson: string): string[] {
-  try {
-    const d = JSON.parse(documentJson) as { itemData?: { itemType?: string; itemCode?: string }[] };
-    return (d.itemData ?? []).filter(l => String(l.itemType).toUpperCase() === "GS1" && /^\d+$/.test(String(l.itemCode ?? "").trim())).map(l => String(l.itemCode).trim());
-  } catch { return []; }
-}
-
-async function addGs1Usable(db: D1Database, codes: string[]) {
-  if (!codes.length) return;
-  const row = await db.prepare(`SELECT json FROM portal WHERE key = 'gs1_usable'`).first<{ json: string }>();
-  const set = new Set(row ? (JSON.parse(row.json) as string[]) : []);
-  codes.forEach(c => set.add(c));
-  await db.prepare(`INSERT INTO portal (key, json) VALUES ('gs1_usable', ?) ON CONFLICT(key) DO UPDATE SET json = excluded.json`).bind(JSON.stringify([...set])).run();
-}
-
 /** دالة حالة كود كل صنف (من غير ما نكلم المصلحة). */
 async function codeStates(db: D1Database, settings: AppSettings, state?: CodeState): Promise<(it: CatalogItem) => ItemCodeState> {
   const st = state ?? await codeState(db);
-  const gs1 = await gs1Allowed(db, st);
-  return it => itemCodeState(it, settings.rin, gs1, st.pending, st.rejected, st.requests);
+  const usable = await usableCodes(db, st.requests);
+  return it => itemCodeState(it, settings.rin, usable, st.pending, st.rejected, st.requests);
 }
 
 async function autoLog(db: D1Database, entries: AutoCodeLog[]) {
@@ -871,19 +848,16 @@ async function autoLog(db: D1Database, entries: AutoCodeLog[]) {
 }
 
 /**
- * بيطلب لوحده أكواد للأصناف دي (لحد max في المرة): استخدام GS1 للباركود، أو EGS جديد زي كود المورد.
+ * بيطلب لوحده استخدام أكواد الأصناف دي من مصدرها (لحد max في المرة): GS1 للباركود، أو كود EGS بتاع المورد.
+ * مفيش أكواد EGS جديدة بتتعمل لوحدها (دي من صفحة الأصناف بس).
  * صنف فشل طلبه ما بيتعادش قبل 24 ساعة (عشان ما نضربش المصلحة كل 10 دقايق).
+ * force: من زرار البائع (شغال حتى لو الطلب الآلي مقفول في الإعدادات).
  */
-async function autoRequestCodes(env: Env, items: CatalogItem[], max = 20): Promise<AutoCodeLog[]> {
+async function autoRequestCodes(env: Env, items: CatalogItem[], max = 20, force = false): Promise<AutoCodeLog[]> {
   const db = env.DB;
   const settings = await getSettings(db);
-  if (!settings.autoRequestCodes || !etaConfigured(env) || !items.length) return [];
-  const row = await db.prepare(`SELECT json FROM portal WHERE key = 'code_auto_log'`).first<{ json: string }>();
-  const past = row ? (JSON.parse(row.json) as AutoCodeLog[]) : [];
-  const dayAgo = Date.now() - 24 * 3600 * 1000;
-  // صنف فشل أو مستني منك اسم: ما نعيدش عليه قبل 24 ساعة (والطلب اليدوي من صفحة الأصناف شغال في أي وقت)
-  const failedRecently = new Set(past.filter(l => (l.result === "failed" || l.result === "needs_input") && Date.parse(l.at) > dayAgo).map(l => l.itemId));
-  let received: ReceivedInvoice[] | undefined;
+  if ((!settings.autoRequestCodes && !force) || !etaConfigured(env) || !items.length) return [];
+  const failedRecently = await recentFailures(db);
   const stateOf = await codeStates(db, settings);
   const logs: AutoCodeLog[] = [];
   const at = () => new Date().toISOString();
@@ -891,60 +865,48 @@ async function autoRequestCodes(env: Env, items: CatalogItem[], max = 20): Promi
     if (logs.length >= max) break;
     if (failedRecently.has(it.id)) continue;
     const st = stateOf(it);
-    if (st.state === "request_gs1") {
-      try {
-        const res = await etaSend(env, "PUT", "/api/v1.0/codetypes/requests/codeusages", codeUsageBody([st.code]));
-        const err = etaError(res.body);
-        if (res.status < 300 && !err) {
-          const state = await codeState(db);
-          state.pending[it.id] = st.code;
-          delete state.rejected[it.id];
-          state.requests = [{ requestId: "", itemCode: st.code, codeName: it.name, status: "Submitted", requestType: "Reuse", parentItemCode: "", parentName: "", created: at(), active: true },
-            ...state.requests.filter(x => x.itemCode !== st.code)];
-          await saveCodeState(db, state).run();
-          logs.push({ at: at(), itemId: it.id, name: it.name, type: "GS1", code: st.code, result: "sent", note: "طلب استخدام الباركود" });
-        } else if (/already exist|duplicate|pending/i.test(err ?? res.body) && !/has (a )?usage/i.test(err ?? res.body)) {
-          // فيه طلب لنفس الكود لسه مفتوح: بنستناه
-          const state = await codeState(db);
-          state.pending[it.id] = st.code;
-          await saveCodeState(db, state).run();
-          logs.push({ at: at(), itemId: it.id, name: it.name, type: "GS1", code: st.code, result: "already", note: "فيه طلب لنفس الباركود مستني المصلحة" });
-        } else if (/has (a )?usage|already/i.test(err ?? res.body)) {
-          // المصلحة بتقول إن عندك استخدام على الكود ده فعلاً
-          await addGs1Usable(db, [st.code]);
-          if (it.itemType !== "GS1" || it.itemCode.trim() !== st.code) await saveItemStmt(db, { ...it, itemType: "GS1", itemCode: st.code }).run();
-          logs.push({ at: at(), itemId: it.id, name: it.name, type: "GS1", code: st.code, result: "already", note: "مسجل استخدامه ليك بالفعل" });
-        } else logs.push({ at: at(), itemId: it.id, name: it.name, type: "GS1", code: st.code, result: "failed", note: err ?? `${res.status} ${res.body.slice(0, 200)}` });
-      } catch (e) { logs.push({ at: at(), itemId: it.id, name: it.name, type: "GS1", code: st.code, result: "failed", note: (e as Error).message }); }
-    } else if (st.state === "request_egs") {
-      // الكود الجديد دايماً EG-رقم تسجيلك-رقم جديد؛ كود المورد بس عشان الأسماء
-      const from = `زي كود المورد ${st.code}`;
-      try {
-        const det = await etaGet(env, `/api/v1.0/codetypes/EGS/codes/${encodeURIComponent(st.code)}`);
-        const d = det.status === 200 ? parseCodeDetails(det.body) : { parentCode: "", codeName: "", codeNameAr: "" };
-        // GPC من الإعدادات (الأدوية: 10005845)، وإلا GPC كود المورد
-        if (/^\d{8}$/.test(settings.defaultGpc.trim())) d.parentCode = settings.defaultGpc.trim();
-        if (!/^\d{8}$/.test(d.parentCode)) throw new Error(`مفيش كود GPC: حط كود GPC في الإعدادات، أو اطلب الكود بنفسك من صفحة الأصناف (${from})`);
-        received ??= await listReceived(db);
-        const descs = received.flatMap(inv => inv.lines.filter(l => lineKey(l) === `EGS:${st.code}`).map(l => l.description));
-        const english = englishNameFor(it, d.codeName, descs);
-        const arabic = [it.name, ...it.voiceAliases.split(/[,،]/), d.codeNameAr].map(x => x.trim()).find(x => /[\u0600-\u06FF]/.test(x)) ?? "";
-        if (!english || !arabic) {
-          logs.push({ at: at(), itemId: it.id, name: it.name, type: "EGS", code: "", result: "needs_input",
-            note: `${!english ? "محتاج اسم إنجليزي" : "محتاج اسم عربي"} للصنف: دوس «اكتب الاسم وابعت» (${from})` });
-          continue;
-        }
+    if (st.state !== "request_gs1" && st.state !== "request_egs") continue;
+    const type = st.type, what = type === "GS1" ? "الباركود" : "كود المورد";
+    const log = (result: AutoCodeLog["result"], note: string) => logs.push({ at: at(), itemId: it.id, name: it.name, type, code: st.code, result, note });
+    try {
+      const res = await etaSend(env, "PUT", "/api/v1.0/codetypes/requests/codeusages", codeUsageBody([{ type, code: st.code }]));
+      const err = etaError(res.body);
+      if (res.status < 300 && !err) {
         const state = await codeState(db);
-        const n = await egsNext(db, settings.rin, state);
-        const base = suggestEgsRequest(it, settings.rin, [], new Date().toISOString().slice(0, 10), d.parentCode, n);
-        const input = { ...base, codeName: english, codeNameAr: arabic };
-        await sendEgsRequest(env, settings, it, input);
-        logs.push({ at: at(), itemId: it.id, name: it.name, type: "EGS", code: input.itemCode, result: "sent", note: `كود EGS جديد ${from}` });
-      } catch (e) { logs.push({ at: at(), itemId: it.id, name: it.name, type: "EGS", code: "", result: "failed", note: `${(e as Error).message} (${from})` }); }
-    }
+        state.pending[it.id] = st.code;
+        delete state.rejected[it.id];
+        state.requests = [{ requestId: "", itemCode: st.code, codeName: it.name, status: "Submitted", requestType: "Reuse", parentItemCode: "", parentName: "", created: at(), active: true },
+          ...state.requests.filter(x => x.itemCode !== st.code)];
+        await saveCodeState(db, state).run();
+        log("sent", `طلب استخدام ${what}`);
+      } else if (/already exist|duplicate|pending/i.test(err ?? res.body) && !/has (a )?usage/i.test(err ?? res.body)) {
+        // فيه طلب لنفس الكود لسه مفتوح: بنستناه
+        const state = await codeState(db);
+        state.pending[it.id] = st.code;
+        delete state.rejected[it.id];
+        await saveCodeState(db, state).run();
+        log("already", `فيه طلب لنفس ${what} مستني المصلحة`);
+      } else if (/has (a )?usage|already/i.test(err ?? res.body)) {
+        // المصلحة بتقول إن عندك استخدام على الكود ده فعلاً
+        await addUsable(db, [st.code]);
+        if (it.itemType !== type || it.itemCode.trim() !== st.code) {
+          const old = it.itemCode.trim() ? `${it.itemType.toUpperCase()}:${it.itemCode.trim()}` : "";
+          const codes = [...new Set([...it.supplierCodes.split(",").map(x => x.trim()).filter(Boolean), ...(old ? [old] : [])])];
+          await saveItemStmt(db, { ...it, itemType: type, itemCode: st.code, supplierCodes: codes.filter(k => k !== `GS1:${st.code}`).join(",") }).run();
+        }
+        log("already", "مسجل استخدامه ليك بالفعل");
+      } else log("failed", err ?? `${res.status} ${res.body.slice(0, 200)}`);
+    } catch (e) { log("failed", (e as Error).message); }
   }
   await autoLog(db, logs);
   return logs;
+}
+
+/** الأصناف اللي طلبها فشل في آخر 24 ساعة (أو مستنية منك حاجة): ما نعيدش عليها لوحدنا. */
+async function recentFailures(db: D1Database): Promise<Set<string>> {
+  const row = await db.prepare(`SELECT json FROM portal WHERE key = 'code_auto_log'`).first<{ json: string }>();
+  const dayAgo = Date.now() - 24 * 3600 * 1000;
+  return new Set((row ? (JSON.parse(row.json) as AutoCodeLog[]) : []).filter(l => (l.result === "failed" || l.result === "needs_input") && Date.parse(l.at) > dayAgo).map(l => l.itemId));
 }
 
 /** الأصناف اللي محتاجة كود: اللي في إيصالات مستنية، واللي جت في فواتير شراء من يوم بداية المخزون. */
@@ -961,6 +923,35 @@ app.get("/codes/auto-log", async c => {
   const row = await c.env.DB.prepare(`SELECT json FROM portal WHERE key = 'code_auto_log'`).first<{ json: string }>();
   const day = c.req.query("day") ?? cairoDate(new Date());
   return c.json({ day, entries: (row ? (JSON.parse(row.json) as AutoCodeLog[]) : []).filter(l => cairoDate(l.at) === day) });
+});
+
+/**
+ * دورة طلبات الاستخدام لكل الأصناف اللي عندك وكودها مش مسموح لك: GS1 للباركود أو EGS المورد.
+ * كل نداء بيبعت لحد 25 طلب؛ الصفحة بتنادي تاني لحد ما remaining يبقى صفر.
+ */
+app.post("/codes/request-all", async c => {
+  const db = c.env.DB;
+  if (!etaConfigured(c.env)) throw bad("حساب الـERP مش متظبط: حط ETA_CLIENT_ID و ETA_CLIENT_SECRET الأول");
+  if (c.req.query("first")) await refreshCodeRequests(c.env);
+  const items = await listItems(db);
+  const entries = await autoRequestCodes(c.env, items, 25, true);
+  // اللي فاضل: أصناف لسه محتاجة طلب (من غير اللي فشلت في آخر 24 ساعة)
+  const [stateOf, failed] = await Promise.all([codeStates(db, await getSettings(db)), recentFailures(db)]);
+  const left = (await listItems(db)).filter(i => !failed.has(i.id)).map(stateOf).filter(x => x.state === "request_gs1" || x.state === "request_egs");
+  return c.json({ entries, remaining: left.length, remainingGs1: left.filter(x => x.type === "GS1").length, remainingEgs: left.filter(x => x.type === "EGS").length });
+});
+
+/** عدد الأصناف حسب حالة الكود (للدورة). */
+app.get("/codes/summary", async c => {
+  const db = c.env.DB;
+  const [stateOf, items, failed] = await Promise.all([codeStates(db, await getSettings(db)), listItems(db), recentFailures(db)]);
+  const n: Record<string, number> = { ok: 0, waiting: 0, rejected: 0, request_gs1: 0, request_egs: 0, none: 0, failedToday: 0 };
+  for (const it of items) {
+    const st = stateOf(it).state;
+    n[st]++;
+    if ((st === "request_gs1" || st === "request_egs") && failed.has(it.id)) n.failedToday++;
+  }
+  return c.json({ total: items.length, ...n });
 });
 
 app.post("/codes/auto-request", async c => {

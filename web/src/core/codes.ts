@@ -187,8 +187,10 @@ export function applyApprovals(items: CatalogItem[], pending: Record<string, str
     if (!it || items.some(i => i.id !== itemId && i.itemCode.trim() === code)) continue;
     const old = it.itemCode.trim() ? `${it.itemType.toUpperCase()}:${it.itemCode.trim()}` : "";
     const codes = [...new Set([...it.supplierCodes.split(",").map(s => s.trim()).filter(Boolean), ...(old ? [old] : [])])];
-    // طلب استخدام باركود (GS1) أو كود EGS جديد
-    const next = { ...it, itemType: /^\d+$/.test(code) ? "GS1" : "EGS", itemCode: code, supplierCodes: codes.filter(k => k !== `GS1:${code}`).join(",") };
+    // طلب استخدام باركود (GS1) أو كود EGS بتاع مورد، أو كود EGS جديد
+    // (كود EGS المورد بيفضل في أكواد الموردين عشان فواتير الشراء تتربط بالصنف)
+    const type = /^\d+$/.test(code) ? "GS1" : "EGS";
+    const next = { ...it, itemType: type, itemCode: code, supplierCodes: codes.filter(k => k !== `GS1:${code}`).join(",") };
     items.splice(items.indexOf(it), 1, next);
     changed.push(next);
   }

@@ -138,7 +138,7 @@ export function SettingsPage({ onSaved }: { onSaved: () => void }) {
         <label>كود GPC لطلبات أكواد EGS الجديدة (8 أرقام، الأدوية: 10005845)
           <input className="ltr" value={s.defaultGpc} onChange={e => set("defaultGpc", e.target.value)} />
         </label>
-        <label className="check"><input type="checkbox" checked={s.autoRequestCodes} onChange={e => set("autoRequestCodes", e.target.checked)} /> اطلب أكواد الأصناف لوحدها: طلب استخدام كود GS1 للباركود اللي مش مسجل استخدامه ليك، أو كود EGS جديد للصنف اللي ليه كود EGS عند المورد بس.</label>
+        <label className="check"><input type="checkbox" checked={s.autoRequestCodes} onChange={e => set("autoRequestCodes", e.target.checked)} /> اطلب أكواد الأصناف لوحدها: طلب استخدام كود GS1 للباركود اللي مش مسجل استخدامه ليك، أو طلب استخدام كود EGS بتاع المورد نفسه للصنف اللي ليه كود EGS عند المورد بس (مش كود جديد).</label>
 
         <div className="row" style={{ marginTop: "1rem" }}>
           <button className="primary" onClick={save} disabled={busy}>حفظ</button>

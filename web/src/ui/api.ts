@@ -51,6 +51,13 @@ export interface EtaNotifications {
   last: { kind: string; count: number; receivedAt: string; result: Record<string, number> }[];
 }
 
+/** عدد الأصناف حسب حالة كودها. */
+export interface CodesSummary {
+  total: number; ok: number; waiting: number; rejected: number; request_gs1: number; request_egs: number; none: number;
+  /** من اللي محتاجة طلب: فشلت في آخر 24 ساعة (ما بتتعادش لوحدها لحد بكرة). */
+  failedToday: number;
+}
+
 export const api = {
   settings: () => call<SettingsResponse>("GET", "/settings"),
   saveSettings: (s: AppSettings) => call<SettingsResponse>("PUT", "/settings", s),
@@ -92,6 +99,9 @@ export const api = {
   etaApprovals: () => call<{ receipts: { uuid: string; receiptNumber: string; issuedUtc: string; totalAmount: string; summary: string; reasons: string[] }[] }>("GET", "/eta/submit/approvals"),
   autoCodesLog: (day?: string) => call<{ day: string; entries: AutoCodeLog[] }>("GET", "/codes/auto-log" + (day ? `?day=${day}` : "")),
   autoRequestNow: () => call<{ entries: AutoCodeLog[] }>("POST", "/codes/auto-request"),
+  /** دورة طلبات الاستخدام لكل الأصناف (لحد 25 في النداء). first: يحدّث حالة الطلبات من المصلحة الأول. */
+  requestAllCodes: (first: boolean) => call<{ entries: AutoCodeLog[]; remaining: number; remainingGs1: number; remainingEgs: number }>("POST", "/codes/request-all" + (first ? "?first=1" : "")),
+  codesSummary: () => call<CodesSummary>("GET", "/codes/summary"),
   etaSubmitCheck: () => call<{ checked: number; valid: number; invalid: number; waiting: number }>("POST", "/eta/submit/check"),
   zips: () => call<{ zips: { name: string; receipts: number; exportedAt: string }[]; stats: ReceiptStats }>("GET", "/zips"),
   makeZips: () => call<{ zips: { name: string; receipts: number; files: number }[] }>("POST", "/zips"),

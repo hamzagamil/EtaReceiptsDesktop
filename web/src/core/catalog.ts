@@ -110,7 +110,7 @@ export interface AppSettings {
   stockStartDate: string;
   /** الإيصالات بتتبعت للمصلحة لوحدها (ما عدا اللي فيها صنف عليه قيد صرف). */
   autoSubmit: boolean;
-  /** الأصناف اللي مالهاش كود مسموحلك بيه: طلب الكود بيتعمل لوحده (استخدام GS1، أو EGS جديد). */
+  /** الأصناف اللي مالهاش كود مسموحلك بيه: طلب الكود بيتعمل لوحده (استخدام GS1، أو استخدام كود EGS بتاع المورد). */
   autoRequestCodes: boolean;
   /** كود GPC (مستوى 4، 8 أرقام) لطلبات أكواد EGS الجديدة اللي بتتعمل لوحدها. */
   defaultGpc: string;
@@ -282,12 +282,13 @@ export interface CodeFix {
  * بيصلّح الأصناف اللي كودها كود EGS بتاع مورد (مش بادئة البائع): بتتدمج في صنف البائع لو اتلاقى،
  * أو تتحول GS1 لو فيه باركود، أو كود المورد يتنقل لأكواد الموردين والكود يفضى عشان البائع يختار.
  * أكواد الموردين بتفضل مربوطة بالصنف، فالمشتريات والمخزون ما بيتأثروش. من غير رقم تسجيل ما بيعملش حاجة.
+ * usable: أكواد EGS بتاعة موردين اتوافق على استخدامها لك: بتفضل زي ما هي.
  */
-export function fixForeignCodes(items: CatalogItem[], rin: string): CodeFix {
+export function fixForeignCodes(items: CatalogItem[], rin: string, usable: ReadonlySet<string> = new Set()): CodeFix {
   const fix: CodeFix = { merged: [], changed: [], needCode: [] };
   if (!rin.trim()) return fix;
   for (const it of [...items]) {
-    if (it.itemType !== "EGS" || !it.itemCode.trim() || isOwnCode(it.itemType, it.itemCode, rin)) continue;
+    if (it.itemType !== "EGS" || !it.itemCode.trim() || isOwnCode(it.itemType, it.itemCode, rin) || usable.has(it.itemCode.trim())) continue;
     const key = `${it.itemType.trim().toUpperCase()}:${it.itemCode.trim()}`;
     const withKey = (i: CatalogItem) => ({ ...i, supplierCodes: [...new Set([...listOf(i.supplierCodes), key])].join(",") });
     const own = ownCodeFor(it.itemType, it.itemCode, it.internalCode, rin, items.filter(i => i.id !== it.id));

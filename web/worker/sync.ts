@@ -7,6 +7,8 @@
 import { fixForeignCodes, type AppSettings, type CatalogItem } from "../src/core/catalog";
 import { fillFromDocument, mergeIntoCatalog, mergeSummaries, parseSearch, searchWindows, type ReceivedInvoice } from "../src/core/portal";
 import { etaConfigured, etaGet, type EtaEnv } from "./eta-api";
+import { linkUsableSupplierCodes } from "../src/core/autocodes";
+import { usableCodes } from "./usable";
 import {
   batchAll, countReceivedNeedingLines, getReceivedByIds, getSettings, listItems, listReceived, receivedNeedingLines,
   insertNewItemStmt, saveItemStmt, saveReceivedStmt, saveSettingsStmt,
@@ -188,11 +190,13 @@ export async function stepJob(env: EtaEnv): Promise<SyncJob> {
  * synced = جلب كامل خلص (بيحدّث «آخر جلب»).
  */
 export async function mergeCatalog(db: D1Database, settings: AppSettings, synced: boolean): Promise<{ added: CatalogItem[]; updated: CatalogItem[] }> {
-  const [items, received] = await Promise.all([listItems(db), listReceived(db)]);
+  const [items, received, usable] = await Promise.all([listItems(db), listReceived(db), usableCodes(db)]);
   const { added, updated } = mergeIntoCatalog(items, received, settings.rin);
-  // أصناف قديمة اتضافت بكود EGS بتاع المورد: تتربط بكود البائع لو اتلاقى (مرة واحدة، والجاي بيتعمل صح من الأول)
-  const fix = fixForeignCodes(items, settings.rin);
-  const fixedIds = new Set([...fix.changed, ...fix.merged.map(m => m.into)].map(i => i.id));
+  // أصناف قديمة اتضافت بكود EGS بتاع المورد: تتربط بكود البائع لو اتلاقى (مرة واحدة، والجاي بيتعمل صح من الأول).
+  // كود المورد اللي اتوافق على استخدامه لك بيفضل، والصنف الجديد اللي عليه كود مورد مسموح بياخده على طول.
+  const fix = fixForeignCodes(items, settings.rin, usable);
+  const linked = linkUsableSupplierCodes(items, usable, settings.rin, usable);
+  const fixedIds = new Set([...fix.changed, ...fix.merged.map(m => m.into), ...linked].map(i => i.id));
   const removed = new Set(fix.merged.map(m => m.from.id));
   const stmts = [
     ...added.filter(i => !removed.has(i.id) && !fixedIds.has(i.id)).map(i => insertNewItemStmt(db, i)),

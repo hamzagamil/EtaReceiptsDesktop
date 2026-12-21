@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
-import { newItem } from "../src/core/catalog";
-import { approvedGs1, barcodeOf, codeState, codeUsageBody, englishNameFor, parseCodeDetails, supplierEgsOf } from "../src/core/autocodes";
+import { fixForeignCodes, newItem } from "../src/core/catalog";
+import { approvedCodes, barcodeOf, codeState, codeUsageBody, englishNameFor, linkUsableSupplierCodes, parseCodeDetails, supplierEgsOf } from "../src/core/autocodes";
 import { applyApprovals, egsRequestProblems, suggestEgsRequest, type CodeRequest } from "../src/core/codes";
 import { checkHeld } from "../src/core/held";
 
@@ -32,12 +32,12 @@ describe("الكود المسموح وطلبات الأكواد", () => {
     expect(codeState(gs1, RIN, new Set(), { g: "6221000000017" }, {}, []).state).toBe("waiting");
     expect(codeState(gs1, RIN, new Set(), {}, {}, [req("6221000000017", "Submitted")]).state).toBe("waiting");
     expect(codeState(gs1, RIN, new Set(), {}, {}, [req("6221000000017", "Rejected")]).state).toBe("rejected");
-    expect(codeState(sup, RIN, new Set(), {}, { s: `EG-${RIN}-1002` }, []).state).toBe("rejected");
+    expect(codeState(sup, RIN, new Set(), {}, { s: "EG-999-55" }, []).state).toBe("rejected");
   });
 
   it("طلب الاستخدام لما يتوافق عليه: الكود مسموح، والصنف بياخد الباركود GS1", () => {
-    const ok = approvedGs1([req("6221000000099", "Approved"), req(`EG-${RIN}-5`, "Approved"), req("6221000000017", "Submitted")]);
-    expect([...ok]).toEqual(["6221000000099"]);
+    const ok = approvedCodes([req("6221000000099", "Approved"), req(`EG-${RIN}-5`, "Approved"), req("6221000000017", "Submitted")]);
+    expect([...ok]).toEqual(["6221000000099", `EG-${RIN}-5`]);
     const items = [{ ...supBc }];
     const { changed } = applyApprovals(items, { b: "6221000000099" }, [req("6221000000099", "Approved")]);
     expect(changed[0]).toMatchObject({ itemType: "GS1", itemCode: "6221000000099", supplierCodes: "EGS:EG-999-56" });
@@ -55,9 +55,51 @@ describe("الكود المسموح وطلبات الأكواد", () => {
   });
 
   it("أجسام الطلبات وقراية تفاصيل كود المورد", () => {
-    expect(codeUsageBody(["6221000000017"]).items[0]).toMatchObject({ codetype: "GS1", itemCode: "6221000000017" });
+    expect(codeUsageBody([{ type: "GS1", code: "6221000000017" }]).items[0]).toMatchObject({ codetype: "GS1", itemCode: "6221000000017" });
+    expect(codeUsageBody([{ type: "EGS", code: " EG-999-55 " }]).items[0]).toMatchObject({ codetype: "EGS", itemCode: "EG-999-55" });
     expect(parseCodeDetails('{"codeName":"Tymer","codeNameAr":"تايمر","parentItemCode":"10000451","ParentCodeLookupValue":"10000451"}'))
       .toEqual({ parentCode: "10000451", codeName: "Tymer", codeNameAr: "تايمر" });
+  });
+});
+
+describe("طلب استخدام كود EGS بتاع المورد (بدل كود جديد)", () => {
+  const sup = newItem({ id: "s", name: "TYMER", itemType: "EGS", itemCode: "", supplierCodes: "EGS:EG-999-55" });
+
+  it("بيطلب كود المورد نفسه، ومايكررش الطلب لو مستني أو مرفوض", () => {
+    expect(codeState(sup, RIN, new Set(), {}, {}, [])).toEqual({ state: "request_egs", type: "EGS", code: "EG-999-55" });
+    expect(codeState(sup, RIN, new Set(), {}, {}, [req("EG-999-55", "Submitted")]).state).toBe("waiting");
+    expect(codeState(sup, RIN, new Set(), {}, {}, [req("EG-999-55", "Rejected")])).toEqual({ state: "rejected", type: "EGS", code: "EG-999-55" });
+  });
+
+  it("كود EGS جديد اترفض قبل كده: بنطلب استخدام كود المورد بداله (مرة واحدة)", () => {
+    const rej = { s: `EG-${RIN}-1002` };
+    expect(codeState(sup, RIN, new Set(), {}, rej, []).state).toBe("request_egs");
+    expect(codeState(sup, RIN, new Set(), {}, rej, [req("EG-999-55", "Rejected")]).state).toBe("rejected");
+  });
+
+  it("بعد الموافقة: الصنف بياخد كود المورد وبيبقى مسموح، وكود المورد بيفضل في أكواد الموردين", () => {
+    const items = [{ ...sup }];
+    const { changed } = applyApprovals(items, { s: "EG-999-55" }, [req("EG-999-55", "Approved")]);
+    expect(changed[0]).toMatchObject({ itemType: "EGS", itemCode: "EG-999-55" });
+    expect(changed[0].supplierCodes).toContain("EGS:EG-999-55");
+    expect(codeState(changed[0], RIN, approvedCodes([req("EG-999-55", "Approved")]), {}, {}, []).state).toBe("ok");
+    // من غير الموافقة نفس الكود مش مسموح
+    expect(codeState(changed[0], RIN, new Set(), {}, {}, []).state).toBe("request_egs");
+  });
+
+  it("كود مورد مسموح (اتوافق عليه من البوابة) بيتربط بالصنف اللي عليه، مش صنف جديد", () => {
+    const other = newItem({ id: "x", name: "Other", itemType: "GS1", itemCode: "6221000000017", supplierCodes: "EGS:EG-999-77" });
+    const items = [{ ...sup }, other];
+    const usable = new Set(["EG-999-55", "EG-999-77", "6221000000017"]);
+    const changed = linkUsableSupplierCodes(items, usable, RIN, usable);
+    expect(changed.map(i => [i.id, i.itemCode])).toEqual([["s", "EG-999-55"]]);  // other ليه باركود مسموح فعلاً
+    expect(linkUsableSupplierCodes(items, usable, RIN, usable)).toEqual([]);
+  });
+
+  it("fixForeignCodes ما بيشيلش كود مورد مسموح", () => {
+    const it = newItem({ id: "f", name: "Y", itemType: "EGS", itemCode: "EG-999-55" });
+    expect(fixForeignCodes([{ ...it }], RIN, new Set(["EG-999-55"])).changed).toEqual([]);
+    expect(fixForeignCodes([{ ...it }], RIN).changed.length).toBe(1);
   });
 });
 
